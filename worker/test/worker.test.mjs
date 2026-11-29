@@ -163,10 +163,9 @@ describe("digest cron", () => {
     assert.equal(outbox[2].id, 3);
   });
 
-  test("not due, paused or blocked users get nothing", async () => {
+  test("not due or blocked users get nothing", async () => {
     const { db, sqlite, now, outbox, io } = setup();
     addUser(sqlite, { next_digest_at: yerevan(20) });
-    addUser(sqlite, { id: 2, next_digest_at: yerevan(14), paused: 1 });
     addUser(sqlite, { id: 3, next_digest_at: yerevan(14), blocked: 1 });
     addUser(sqlite, { id: 4, next_digest_at: null });
     assert.equal((await runTick(db, io, now)).due, 0);

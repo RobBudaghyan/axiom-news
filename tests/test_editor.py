@@ -470,37 +470,6 @@ class Step8(unittest.TestCase):
         self.assertEqual([s["id"] for s in pool], [arm])
         self.assertEqual(len(make_editor(self.db, [])[0].pool(T0, min_importance=4)), 0)   # explicit floor wins
 
-    def test_topic_only_rescore_writes_only_topic_scores(self):
-        a = add_story(self.db, "Judges suspended", ["armenia"], 5, edited={"score": 4, "headline": "Judges suspended"})
-        self.db.query("UPDATE stories SET main_topic = 'armenia' WHERE id = ?", [a])
-        b = add_story(self.db, "Summit", ["politics_conflicts"], 7, edited={"score": 7, "headline": "Summit"})
-        new = add_story(self.db, "Not edited yet", ["tech_ai"], 6)
-        before = {i: story(self.db, i) for i in (a, b, new)}
-        gem = FakeProvider("gemini", [{"events": [
-            {"ids": [f"S{a}", f"S{b}"], "score": 9, "topic_score": 6, "topic": "politics_conflicts", "headline": "Changed",
-             "description": "Changed.", "emojis": "💥"}]}])
-        ed, _ = make_editor(self.db, [gem])
-        res, mismatch = ed.rescore_topics(T0)
-        self.assertEqual((res.status, res.edited, mismatch), ("ok", 2, 1))
-        self.assertIn(f"S{a} | armenia | EDITED: score 4, topic armenia, headline: Judges suspended", gem.prompts[0])
-        self.assertNotIn(f"S{new} |", gem.prompts[0])                # only edited stories
-        self.assertEqual(story(self.db, a)["topic_score"], 6)
-        self.assertEqual(story(self.db, b)["topic_score"], 7)        # never below its own final score
-        for i in (a, b, new):
-            row = story(self.db, i)
-            for k in ("final_score", "headline", "description", "emojis", "topics", "merged_into", "edited_at",
-                      "main_topic"):
-                self.assertEqual(row[k], before[i][k], k)
-        self.assertEqual(ed.rescore_topics(T0)[0].status, "skipped")  # nothing left to rescore
-
-    def test_dry_run_calls_the_ai_but_writes_nothing(self):
-        a = add_story(self.db, "Story", ["politics_conflicts"], 6)
-        gem = FakeProvider("gemini", [score_all(6, 7)])
-        ed, calls = make_editor(self.db, [gem])
-        ed.dry_run = True
-        res = ed.run(T0)
-        self.assertEqual((res.status, res.edited, len(calls)), ("ok", 1, 1))
-        self.assertIsNone(story(self.db, a)["final_score"])
 
 
 class InTheJob(unittest.TestCase):

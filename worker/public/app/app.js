@@ -25,11 +25,6 @@
     }
     return i === 1 ? "one" : "other";
   }
-  function trn(key, count, vars = {}) {
-    const forms = look(L10N.dicts[LANG], key) || look(L10N.dicts.en, key) || {};
-    const s = forms[pluralCat(count)] ?? forms.other ?? forms.many ?? forms.one ?? key;
-    return fill(s, { count, ...vars });
-  }
   function setLang(code) {
     const primary = String(code || "").toLowerCase().split(/[-_]/)[0];
     LANG = L10N.enabled.includes(primary) ? primary : L10N.default || "en";
@@ -881,7 +876,7 @@
     ["feedback", "💬", "Feedback", "175, 82, 222"], ["tips", "⭐", "Tips", "255, 204, 0"], ["errors", "⚠️", "Errors", "142, 142, 147"]];
   // Notes the job writes on a normal day (a skipped item is resent, an overloaded model falls back):
   // hidden behind "Show all" in Errors.
-  const ROUTINE = /answer skipped|answer left out|fact guard dropped|rejected by the checks|^language fallback|^warm-up|HTTP 503|high demand|resending/i;
+  const ROUTINE = /answer skipped|answer left out|fact guard dropped|rejected by the checks|^language fallback|HTTP 503|high demand|resending/i;
   const pctTxt = (x) => `${Math.round(x * 100)}%`;
   const lvlOf = (x, warn = 0.7, bad = 0.9) => (x >= bad ? "bad" : x >= warn ? "warn" : "");
   function errorGroups(list) {
@@ -1121,7 +1116,7 @@
         sub: esc(`#${x.id} · ${x.audience === "all" ? "all users" : LNAME[x.audience] || x.audience} · ${when(x.created_at, tz)}` +
           (x.sent || x.failed ? ` · ${x.sent} sent${x.failed ? `, ${x.failed} failed` : ""}` : "")),
         right: x.status === "sending" ? badge(x.status, "warn") : mute(x.status) })).join("");
-      const annFoot = cur ? (cur.status === "previewed" && !S.annDirty ? "Previewed. Send goes to every user in their language, a batch every 5 minutes, never twice."
+      const annFoot = cur ? (cur.status === "previewed" && !S.annDirty ? "Previewed. Send goes to every user in their language, a batch every minute, never twice."
         : "Check or edit each version, then Preview (it comes to you first). Send unlocks after a preview of exactly this text.")
         : `Languages your users read: ${AN.languages.map((l) => LNAME[l] || l).join(", ")}. Translate makes one version for each.`;
       return `<div class="adm-part" id="announce">${annBody}<p class="section-foot">${esc(annFoot)}</p></div>` + (annRows ? sub("Recent", annRows) : "");
@@ -1178,24 +1173,36 @@
       </div>`;
   }
 
-  async function adminAction(kind) {
-    const msg = kind === "digest"
-      ? "Send yourself a digest now? It is a real digest from the current news pool: these stories will not be sent to you again."
-      : "Start the news job now? It collects every feed and runs the AI pass. It takes about 1 to 2 minutes.";
+  // One Admin button: ask (msg; none = no question), mark it busy, call the API, show the answer,
+  // reload Admin. okMs: how long the success toast stays; errHaptic(e): the haptic of a refusal.
+  async function adminCall({ msg, busy, path, body, okMs = 3600, errHaptic = () => "error" }) {
     haptic("impact", "medium");
-    if (!(await confirmBox(msg))) return;
-    S.busy[kind === "digest" ? "digest" : "run"] = true;
+    if (msg && !(await confirmBox(msg))) return null;
+    S.busy[busy] = true;
     renderView();
+    let r = null;
     try {
-      const r = await api(kind === "digest" ? "/api/admin/digest" : "/api/admin/run-job", {});
+      r = await api(path, body);
       haptic("success");
-      toast(r.message, "ok", 3600);
+      toast(r.message, "ok", okMs);
     } catch (e) {
-      haptic(e.status === 409 ? "warning" : "error");
+      haptic(errHaptic(e));
       toast(e.message, "err", 4200);
     }
     S.busy = {};
     loadAdmin(true);
+    return r;
+  }
+
+  function adminAction(kind) {
+    const digest = kind === "digest";
+    return adminCall({
+      msg: digest
+        ? "Send yourself a digest now? It is a real digest from the current news pool: these stories will not be sent to you again."
+        : "Start the news job now? It collects every feed and runs the AI pass. It takes about 1 to 2 minutes.",
+      busy: digest ? "digest" : "run", path: digest ? "/api/admin/digest" : "/api/admin/run-job", body: {},
+      errHaptic: (e) => (e.status === 409 ? "warning" : "error"),
+    });
   }
 
   // Step 15: the announcement tool
@@ -1233,62 +1240,29 @@
   }
 
   // Step 17: Admin "Delete user" (owner only; the server refuses the owner's own account too)
-  async function userDeleteAction(el) {
+  function userDeleteAction(el) {
     const name = el.dataset.name || "this user";
-    haptic("impact", "medium");
-    if (!(await confirmBox(`Delete ${name} and all their data? Their settings, topics, history and feedback are removed. This cannot be undone.`))) return;
-    S.busy.userDel = true;
-    renderView();
-    try {
-      const r = await api("/api/admin/user-delete", { id: Number(el.dataset.value) });
-      haptic("success");
-      toast(r.message, "ok", 3000);
-    } catch (e) {
-      haptic("error");
-      toast(e.message, "err", 4200);
-    }
-    S.busy = {};
-    loadAdmin(true);
+    return adminCall({
+      msg: `Delete ${name} and all their data? Their settings, topics, history and feedback are removed. This cannot be undone.`,
+      busy: "userDel", path: "/api/admin/user-delete", body: { id: Number(el.dataset.value) }, okMs: 3000,
+    });
   }
 
-  async function refundAction(el) {
+  function refundAction(el) {
     const name = el.dataset.name || "this person", amount = el.dataset.amount;
-    haptic("impact", "medium");
-    if (!(await confirmBox(`Refund ${amount} ⭐ to ${name}? Telegram returns the Stars to their balance. This cannot be undone.`))) return;
-    S.busy.refund = true;
-    renderView();
-    try {
-      const r = await api("/api/admin/refund", { id: Number(el.dataset.value) });
-      haptic("success");
-      toast(r.message, "ok", 3600);
-    } catch (e) {
-      haptic("error");
-      toast(e.message, "err", 4200);
-    }
-    S.busy = {};
-    loadAdmin(true);
+    return adminCall({
+      msg: `Refund ${amount} ⭐ to ${name}? Telegram returns the Stars to their balance. This cannot be undone.`,
+      busy: "refund", path: "/api/admin/refund", body: { id: Number(el.dataset.value) },
+    });
   }
 
-  // Step 13: delete or block a custom topic (owner only)
-  async function topicAdminAction(el) {
+  // Step 13: delete or block a custom topic (owner only); "keywords" refreshes them with no question
+  function topicAdminAction(el) {
     const act = el.dataset.act, name = el.dataset.name || "this topic";
-    haptic("impact", "medium");
-    const msg = act === "block"
+    const msg = act === "keywords" ? null : act === "block"
       ? `Block "${name}"? It is deleted for every follower and nobody can create it again.`
       : `Delete "${name}"? Its followers lose it; anyone can add it again later.`;
-    if (act !== "keywords" && !(await confirmBox(msg))) return;
-    S.busy.topicAdmin = true;
-    renderView();
-    try {
-      const r = await api("/api/admin/topic", { id: Number(el.dataset.value), action: act });
-      haptic("success");
-      toast(r.message, "ok", 3600);
-    } catch (e) {
-      haptic("error");
-      toast(e.message, "err", 4200);
-    }
-    S.busy = {};
-    loadAdmin(true);
+    return adminCall({ msg, busy: "topicAdmin", path: "/api/admin/topic", body: { id: Number(el.dataset.value), action: act } });
   }
 
   // ---------------------------------------------------------------- events

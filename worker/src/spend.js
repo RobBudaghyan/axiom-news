@@ -4,8 +4,8 @@
 // and the whole answer size at the price. Every paid call is a row in ai_spend (the job writes its own).
 // Pure functions and SQL; no Intl.
 import BUDGET from "../../config/ai_budget.json" with { type: "json" };
+import { DAY, metaPut, utcDay } from "./db.js";
 
-const DAY = 86400;
 export const EM = BUDGET.emergency ?? {};
 
 export const SPEND_SQL = "SELECT coalesce(sum(CASE WHEN at >= ?1 THEN usd END), 0) AS day, " +
@@ -17,7 +17,7 @@ export function utcMonthStart(ts) {
   const d = new Date(ts * 1000);
   return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1) / 1000;
 }
-const isoDay = (ts) => new Date(ts * 1000).toISOString().slice(0, 10);
+const isoDay = utcDay;
 
 export function spendStatement(now) {
   return { sql: SPEND_SQL, params: [utcDayStart(now), utcMonthStart(now)] };
@@ -111,7 +111,6 @@ export function spendAlert(rows, metaRows, now, cfg = EM) {
       `$${Number(cfg.monthly_cap_usd ?? 0).toFixed(2)} a month.\nWhy: ${why}.\n` +
       "What to do: nothing if it is one bad day. If it repeats, check Admin > AI (which free models fail) " +
       "and that the main Gemini key is on the free tier. This is the only such alert today.",
-    writes: [{ sql: "INSERT INTO meta (key, value) VALUES ('emergency_alert_day', ?1) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-               params: [day] }],
+    writes: [metaPut("emergency_alert_day", day)],
   };
 }

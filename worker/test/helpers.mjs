@@ -10,6 +10,9 @@ const SCHEMA = readFileSync(fileURLToPath(new URL("../../db/schema.sql", import.
 export const TZ = "Asia/Yerevan";
 export const ALL = ["politics_conflicts", "economy_markets", "tech_ai", "armenia", "iran_war", "ukraine_war"];
 export const OWNER = 42;
+// The bot token every test signs its initData with, and the current unix time.
+export const TOKEN = "123456:TEST-token-for-unit-tests";
+export const nowS = () => Math.floor(Date.now() / 1000);
 export const TOPIC_ROWS = [
   ["politics_conflicts", "Politics & Conflicts", "🏛️", 1], ["economy_markets", "Economy & Markets", "📈", 2],
   ["tech_ai", "Technology & AI", "💻", 3], ["armenia", "Armenia", "🇦🇲", 4],

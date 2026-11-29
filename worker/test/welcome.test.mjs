@@ -9,15 +9,13 @@ import { t } from "../src/i18n.js";
 import { REMINDER, needsSetup, onboard, reminderText, runReminders, reminderStatement } from "../src/onboard.js";
 import { ANNOUNCE, activeStatement, audienceLangs, cleanText, draftAnnouncement, previewAnnouncement, runAnnouncementBatch,
   startAnnouncement, versionProblem } from "../src/announce.js";
-import { OWNER, addStory, addUser, fakeD1, mockFetch, yerevan } from "./helpers.mjs";
+import { OWNER, TOKEN, addStory, addUser, fakeD1, mockFetch, nowS, yerevan } from "./helpers.mjs";
 
-const TOKEN = "123456:TEST-token-for-unit-tests";
 const SECRET = "s".repeat(40);
 let fetchMock;
 afterEach(() => fetchMock?.restore());
 const env = (binding) => ({ DB: binding, TELEGRAM_BOT_TOKEN: TOKEN, TELEGRAM_WEBHOOK_SECRET: SECRET,
   OWNER_TELEGRAM_ID: String(OWNER), APP_URL: "https://w.test/app/", GEMINI_API_KEY: "k" });
-const nowS = () => Math.floor(Date.now() / 1000);
 const initFor = (id, lang = "en", name = "Nora") => signInitData({ query_id: "q", user: JSON.stringify({ id, first_name: name, language_code: lang }),
   auth_date: String(nowS()) }, TOKEN);
 async function api(binding, path, id, body, lang = "en") {

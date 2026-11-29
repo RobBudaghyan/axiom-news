@@ -12,17 +12,14 @@ the last 24 hours side by side, with the titles and snippets of their articles, 
 - writes the `headline`, a 1-3 sentence `description` (only facts from the given articles, checked
   by a fact guard here) and 2-4 `emojis`.
 
-Same provider chain as the first pass. If every provider fails, the stories keep their first-pass
-data and digests still work from it (worker/src/digest.js). Prompt: prompts/editor.md.
-
-    venv/Scripts/python -m job.editor --backfill     edit the last 24 h pool once (a few calls)
+The same plans as the first pass, but the editor may also use the paid key (within its editor cap,
+config/ai_budget.json). If every provider fails, the stories keep their first-pass data and digests
+still work from it (worker/src/digest.js). Prompt: prompts/editor.md.
 """
 from __future__ import annotations
 
-import argparse
 import json
 import re
-import sys
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -36,7 +33,6 @@ from job.config import ROOT, Settings
 from job.d1 import in_list_statements
 
 EDITOR_PROMPT = ROOT / "prompts" / "editor.md"
-DAY = 86400
 MIN_COVERED_SHARE = 0.5     # an answer that mentions fewer candidates than this is a failed answer
 MAX_HEADLINE = 200
 MAX_DESCRIPTION = 420
@@ -158,8 +154,7 @@ READER_BOOST = """
      topic score 8). But most items on a busy subject are routine and keep a topic score of 5 or
      less, even when a follower might glance at them. 6 or more means a follower would be sorry
      to miss it: about 2 to 5 events per reader topic on a normal day, rarely more.
-     A non-event (a situation that "remains", "continues" or is "unchanged", such as "China's
-     naval presence near Japan remains normalized") is 3 or 4 for a reader topic too, never 6.
+     Non-events ("remains", "continues") stay 3 or 4 for a reader topic too.
      Give a reader topic as the event's topic only when the event is mainly ABOUT that subject.
      "Canada's prime minister visits China" or "the US limits China's access to AI chips" are
      not Japan, even when a Japanese outlet reports them; a regional summit is not about each
@@ -213,8 +208,6 @@ def render_prompt(template: str, *, today: str, topics: list[dict], facts: list[
 
 # ---------------------------------------------------------------- output validation
 
-CONTROL = re.compile(r"[\x00-\x1f\x7f]")
-NON_LATIN = re.compile(r"[Ͱ-῿؀-ۿ]")   # Greek, Cyrillic, Armenian, Hebrew, Arabic...
 NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
 NAME = re.compile(r"[A-Z][A-Za-z'’.\-]*[A-Za-z]|[A-Z]")
 WORDS = re.compile(r"[A-Za-z][A-Za-z'’]*")
@@ -232,12 +225,8 @@ July August September October November December
 
 
 def clean_text(text: str, limit: int) -> str:
-    """One line, no em/en dash (owner rule), cut at a word to `limit` characters."""
-    text = CONTROL.sub(" ", text or "")
-    text = ai.DASH_SPACED.sub(", ", text)
-    text = ai.DASH_ANY.sub("-", text)
-    text = re.sub(r"\s+", " ", text).strip()
-    text = re.sub(r"\s+([,.;:])", r"\1", text)
+    """One line (ai.one_line), cut at a word to `limit` characters."""
+    text = ai.one_line(text)
     if len(text) > limit:
         text = text[:limit].rsplit(" ", 1)[0].rstrip(",;:") + "..."
     return text
@@ -275,7 +264,7 @@ def _stem(word: str) -> str:
 # Step 15: ordinary English words the pool itself writes in lower case (config/common_words.txt,
 # written by scripts/make_common_words.py). A sentence-initial capitalised word in this list is an
 # ordinary word ("Severe", "Recent", "Hundreds"), not an invented name.
-COMMON_WORDS_FILE = Path(__file__).resolve().parent.parent / "config" / "common_words.txt"
+COMMON_WORDS_FILE = ROOT / "config" / "common_words.txt"
 
 
 def _load_common_words() -> frozenset[str]:
@@ -448,21 +437,10 @@ class Event:
     dropped: list[str] = field(default_factory=list)   # fact-guard notes
 
 
-def parse_answer(text: str) -> dict:
-    text = text.strip()
-    if text.startswith("```"):
-        text = re.sub(r"^```[a-zA-Z]*\s*", "", text)
-        text = re.sub(r"\s*```$", "", text)
-    data = json.loads(text)
-    if not isinstance(data, dict) or not isinstance(data.get("events"), list):
-        raise ValueError("JSON has no 'events' list")
-    return data
-
-
 def _ids(raw, known: set[int], used: set[int]) -> list[int]:
     out = []
     for v in raw if isinstance(raw, list) else []:
-        m = re.fullmatch(r"\s*[Ss]?(\d+)\s*", str(v))
+        m = ai.STORY_ID.fullmatch(str(v))
         if m and int(m.group(1)) in known and int(m.group(1)) not in used and int(m.group(1)) not in out:
             out.append(int(m.group(1)))
     return out
@@ -479,7 +457,7 @@ def source_text(stories: list[dict], items: dict[int, list[dict]]) -> tuple[str,
             parts.append(s["description"])
         for it in items.get(s["id"], []):
             parts += [it["title"], it.get("snippet") or ""]
-            if NON_LATIN.search(it["title"]):
+            if ai.NON_LATIN.search(it["title"]):
                 latin = False
     return "\n".join(parts), latin
 
@@ -627,14 +605,13 @@ class EditorResult:
 
 
 class Editor:
-    """plans: the job's ProviderPlan list (same chain as the first pass).
-    on_call(provider, ok, n_candidates, CallResult|None, error|None) records each AI call.
-    dry_run: call the AI and validate, but write nothing (sandbox measurements)."""
+    """plans: the job's ProviderPlan list (the first pass's chain, with the paid key).
+    on_call(provider, ok, n_candidates, CallResult|None, error|None) records each AI call."""
 
     def __init__(self, db, plans, *, topics: list[dict], facts: list[str], facts_checked: str,
                  settings: Settings | None = None, prompt: EditorPrompt | None = None,
                  on_call: Callable | None = None, log: Callable[[str], None] = print,
-                 debug_dir: str | Path | None = None, dry_run: bool = False):
+                 debug_dir: str | Path | None = None):
         self.db = db
         self.plans = plans
         self.topics = topics
@@ -646,7 +623,6 @@ class Editor:
         self.on_call = on_call or (lambda *a: None)
         self.log = log
         self.debug_dir = Path(debug_dir) if debug_dir else None
-        self.dry_run = dry_run
         # Step 13: a custom topic carries its own candidate floor (like Armenia's 3)
         self.floors = {**(self.s.editor_topic_floor or {}),
                        **{t["tag"]: t["floor"] for t in topics if t.get("floor") is not None}}
@@ -672,34 +648,32 @@ class Editor:
         """One provider, with one retry on an invalid or empty answer. None = this provider failed."""
         p = plan.provider
         n = len(by_id)
-        for attempt in range(2):
-            if plan.reply_tokens and hasattr(p, "wait_for_tokens"):
-                p.wait_for_tokens(ai.estimate_tokens(prompt) + plan.reply_tokens)
-            res = None
-            out.calls += 1
+
+        def read(text: str):
             try:
-                res = p.generate(prompt, self.prompt.schema)
-                out.input_tokens += res.input_tokens or 0
-                out.output_tokens += res.output_tokens or 0
-                self._dump(p.name, out.calls, prompt, res.text)
-                try:
-                    data = parse_answer(res.text)
-                except ValueError as exc:
-                    raise ai.AIError(p.name, f"editor: invalid JSON: {exc}", kind="invalid") from None
-                events, left_out = validate_events(data, by_id, items, self.topic_order)
-                covered = n - len(left_out)
-                if covered < n * MIN_COVERED_SHARE:
-                    raise ai.AIError(p.name, f"editor: answer covers only {covered} of {n} candidates",
-                                     kind="invalid")
-            except ai.AIError as exc:
-                self.on_call(p, False, n, res, str(exc))
-                out.errors.append(str(exc) if str(exc).startswith(f"{p.name}: editor") else f"editor {exc}")
-                if exc.kind in ("invalid", "empty") and attempt == 0:
-                    continue                # one retry on the same model
-                return None                 # next provider
-            self.on_call(p, True, n, res, None)
+                data = ai.parse_json_object(text, "events")
+            except ValueError as exc:
+                raise ai.AIError(p.name, f"editor: invalid JSON: {exc}", kind="invalid") from None
+            events, left_out = validate_events(data, by_id, items, self.topic_order)
+            covered = n - len(left_out)
+            if covered < n * MIN_COVERED_SHARE:
+                raise ai.AIError(p.name, f"editor: answer covers only {covered} of {n} candidates", kind="invalid")
             return events, left_out
-        return None
+
+        def count(res):
+            if res is None:
+                out.calls += 1
+                return
+            out.input_tokens += res.input_tokens or 0
+            out.output_tokens += res.output_tokens or 0
+            self._dump(p.name, out.calls, prompt, res.text)
+
+        def failed(res, exc):
+            self.on_call(p, False, n, res, str(exc))
+            out.errors.append(str(exc) if str(exc).startswith(f"{p.name}: editor") else f"editor {exc}")
+
+        return ai.ask_with_retry(p, prompt, self.prompt.schema, read, count=count, failed=failed,
+                                 ok=lambda res: self.on_call(p, True, n, res, None))
 
     def _round(self, now: int, pool: list[dict], out: EditorResult,
                skip: set[int] | None = None) -> tuple[str, bool]:
@@ -708,9 +682,8 @@ class Editor:
         if skip:
             pool = [s for s in pool if s["id"] not in skip or s.get("edited_at") is not None]
         for plan in self.plans:
-            p = plan.provider
-            small = p.name == "groq"
-            paid = getattr(plan, "paid", False)   # Step 20: the answer must fit the paid key's 12k output limit
+            small = plan.small
+            paid = plan.paid   # Step 20: the answer must fit the paid key's 12k output limit
             new, compare = choose(
                 pool, self.topic_order,
                 self.s.editor_groq_new if small else self.s.editor_paid_new if paid else self.s.editor_new,
@@ -730,8 +703,7 @@ class Editor:
                 continue
             events, left_out = got
             stmts, merged = write_statements(events, by_id, self.topic_order, now, self.rule)
-            if not self.dry_run:
-                self.db.batch(stmts)
+            self.db.batch(stmts)
             out.candidates += len(cands)
             out.provider = plan.label if out.provider in (None, plan.label) else f"{out.provider}+{plan.label}"
             out.edited += len(events)
@@ -751,7 +723,7 @@ class Editor:
         remain (a busy hour, or ids the last answer left out) and only on Gemini (Groq's
         per-minute limit makes a second Groq call slow; the backlog waits for the next hour)."""
         out = EditorResult()
-        rounds = 1 if self.dry_run else max(1, self.s.editor_max_calls)
+        rounds = max(1, self.s.editor_max_calls)
         skip: set[int] = set()
         for _ in range(rounds):
             status, small = self._round(now, self.pool(now, min_importance, hours), out, skip)
@@ -768,126 +740,5 @@ class Editor:
 
     # ------------------------------------------------------------ Step 8: topic scores only
 
-    def rescore_topics(self, now: int, hours: float = 24, redo: bool = False) -> tuple[EditorResult, int]:
-        """One call over edited stories that have no topic score yet, shown as EDITED (with their
-        score and main topic). Writes ONLY topic_score: final scores, text, topics and merges stay
-        as they are, so live digests do not move. Returns (result, answers whose topic differs
-        from the stored main topic). redo: also stories that have a topic score, in a spread
-        (pseudo-random, repeatable) order: for sandbox checks of a new calibration."""
-        out = EditorResult()
-        todo = [s for s in self.pool(now, hours=hours)
-                if s.get("edited_at") is not None and (redo or s.get("topic_score") is None)]
-        if redo:
-            todo.sort(key=lambda s: (s["id"] * 2654435761) % 2 ** 32)
-        else:
-            todo.sort(key=lambda s: (-(s.get("final_score") or 0), -s["updated_at"], -s["id"]))
-        if not todo:
-            return out, 0
-        for plan in self.plans:
-            small = plan.provider.name == "groq"
-            batch = todo[:self.s.editor_groq_new if small else self.s.editor_new]
-            by_id = {s["id"]: s for s in batch}
-            items = load_items(self.db, list(by_id),
-                               self.s.editor_groq_items if small else self.s.editor_items_per_story)
-            # The old topic score is NOT shown: the editor would copy it (as with first-pass scores).
-            prompt = render_prompt(
-                self.prompt.template, today=self._today(now), topics=self.topics, facts=self.facts,
-                facts_checked=self.facts_checked, new=[], compare=[{**s, "topic_score": None} for s in batch],
-                items=items)
-            got = self._ask(plan, prompt, by_id, items, out)
-            if got is None:
-                continue
-            events, left_out = got
-            stmts, mismatch = [], 0
-            for ev in events:
-                if ev.topic_raw is None:
-                    continue
-                for i in ev.ids:
-                    st = by_id[i]
-                    if ev.topic and st.get("main_topic") and ev.topic != st["main_topic"]:
-                        mismatch += 1
-                    stmts.append(("UPDATE stories SET topic_score=? WHERE id=?",
-                                  [max(ev.topic_raw, st.get("final_score") or 0), i]))
-            if not self.dry_run:
-                self.db.batch(stmts)
-            out.status, out.provider, out.rounds = "ok", plan.label, 1
-            out.candidates, out.edited, out.left_out = len(batch), len(stmts), len(left_out)
-            return out, mismatch
-        out.status = "failed"
-        return out, 0
-
     def _dump(self, provider: str, n: int, prompt: str, text: str) -> None:
-        if not self.debug_dir:
-            return
-        self.debug_dir.mkdir(parents=True, exist_ok=True)
-        stem = f"{int(time.time())}_editor_{provider}_{n}"
-        (self.debug_dir / f"{stem}_prompt.txt").write_text(prompt, encoding="utf-8")
-        (self.debug_dir / f"{stem}_answer.json").write_text(text, encoding="utf-8")
-
-
-# ---------------------------------------------------------------- one-off backfill
-
-def main(argv: list[str] | None = None) -> int:
-    for stream in (sys.stdout, sys.stderr):
-        stream.reconfigure(encoding="utf-8", errors="replace")
-    parser = argparse.ArgumentParser(description="Run the editor pass over the current pool (no feed fetch).")
-    parser.add_argument("--backfill", action="store_true", help="repeat until the pool is edited")
-    parser.add_argument("--rounds", type=int, default=8, help="max calls in --backfill mode")
-    parser.add_argument("--min-importance", type=int, default=None, help="first-pass score floor")
-    parser.add_argument("--hours", type=float, default=24, help="pool window (default 24 h, like the job)")
-    parser.add_argument("--debug-dir", default=None, help="save prompts and answers here")
-    parser.add_argument("--topic-only", action="store_true",
-                        help="Step 8: give edited stories a topic score; writes only topic_score")
-    parser.add_argument("--dry-run", action="store_true", help="call the AI, write nothing (sandbox)")
-    parser.add_argument("--new", type=int, default=None, help="candidates per call (default editor_new)")
-    parser.add_argument("--redo", action="store_true",
-                        help="with --topic-only --dry-run: a spread sample of stories that already have one")
-    parser.add_argument("--fresh-sim", action="store_true",
-                        help="with --dry-run: treat edited stories as unscored (to measure a big call)")
-    args = parser.parse_args(argv)
-    from job.config import load_env, load_prompt, load_topics
-    from job.d1 import insert_statements
-    from job.run import build_from_env
-    settings = Settings()
-    if args.new:
-        settings.editor_new = args.new
-    db, plans = build_from_env(load_env(), settings)
-    calls: list[tuple] = []
-
-    def on_call(p, ok, n, res, error):
-        calls.append((int(time.time()), p.name, p.model, 1 if ok else 0, n, res.input_tokens if res else None,
-                      res.output_tokens if res else None, res.ms if res else None, (error or "")[:500] or None,
-                      kind))
-
-    # Measurements and the one-off rescore are logged apart from the hourly editor calls.
-    kind = "editor_sandbox" if args.dry_run else "editor_rescore" if args.topic_only else "editor"
-    batch_prompt = load_prompt()
-    ed = Editor(db, plans, topics=load_topics(), facts=batch_prompt.facts,
-                facts_checked=batch_prompt.facts_checked, settings=settings, on_call=on_call,
-                debug_dir=args.debug_dir, dry_run=args.dry_run)
-    if args.fresh_sim:
-        if not args.dry_run:
-            parser.error("--fresh-sim needs --dry-run")
-        real_pool = ed.pool
-        ed.pool = lambda now, mi=None, h=24: [{**s, "edited_at": None} for s in real_pool(now, mi, h)]
-    rounds = args.rounds if args.backfill else 1
-    for n in range(rounds):
-        if args.topic_only:
-            if args.redo and not args.dry_run:
-                parser.error("--redo needs --dry-run (to redo for real, clear topic_score first)")
-            res, mismatch = ed.rescore_topics(int(time.time()), args.hours, redo=args.redo)
-            print(f"round {n + 1}: {res.line()}, topic differs from the stored one: {mismatch}")
-        else:
-            res = ed.run(int(time.time()), args.min_importance, args.hours)
-            print(f"round {n + 1}: {res.line()}")
-        for e in res.errors + res.guard_dropped:
-            print(f"  note: {e[:300]}")
-        if res.status != "ok" or args.dry_run:
-            break
-    db.batch(insert_statements("ai_calls", ("at", "provider", "model", "ok", "items", "input_tokens",
-                                            "output_tokens", "ms", "error", "kind"), calls))
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
+        ai.dump_debug(self.debug_dir, f"{int(time.time())}_editor_{provider}_{n}", prompt, text)

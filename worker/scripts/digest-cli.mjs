@@ -260,7 +260,7 @@ async function main() {
   if ((process.argv.includes("--send") || previewing) && !process.argv.includes("--dry")) {
     // the same message the Worker sends (Step 11: a rich message; Step 14: no button under it)
     const appUrl = /^APP_URL\s*=\s*"([^"]+)"/m.exec(readFileSync(`${ROOT}worker/wrangler.toml`, "utf8"))?.[1];
-    const result = await sendDigestMessage(env.TELEGRAM_BOT_TOKEN, owner, plan.text, digestExtra(plan, appUrl));
+    const result = await sendDigestMessage(env.TELEGRAM_BOT_TOKEN, owner, plan.text, digestExtra(plan));
     console.log(`[sent: Telegram message_id ${result.message_id}]`);
     if (!previewing) {
       await db.batch(digestWrites(user, plan, plan.storyIds, now));

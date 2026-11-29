@@ -4,7 +4,7 @@ Readers add their own topics in the Mini App ("Colombia", "Formula 1"); the Work
 one once with AI and stores it in `custom_topics` with 2-5 Google News searches
 (worker/src/topiccheck.js). Here, every hour:
 
-- `load_active`: the topics at least one active (not paused, not blocked) reader follows. Only
+- `load_active`: the topics at least one active (not blocked) reader follows. Only
   these are searched, and only these are shown to pass 1 and the editor;
 - `search`: their Google News searches (job/gnews.py), the topics searched longest ago first, at
   most `max_requests_per_run` requests per run. Each result is compared without AI with the
@@ -39,8 +39,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
-from job import gnews
-from job.config import ROOT
+from job import ai, gnews
+from job.config import ROOT, load_digest_config
 from job.d1 import in_list_statements, insert_statements, seen_hashes
 from job.fetch import url_hash
 
@@ -53,7 +53,7 @@ LIVE_SCAN = 8000
 ACTIVE_SQL = """
 SELECT t.id, t.tag, t.names, t.emoji, t.definition, t.queries, t.boost_max, t.searched_at, t.keywords,
        (SELECT count(*) FROM custom_follows f JOIN users u ON u.id = f.user_id
-        WHERE f.topic_id = t.id AND f.enabled = 1 AND u.paused = 0 AND u.blocked = 0) AS active
+        WHERE f.topic_id = t.id AND f.enabled = 1 AND u.blocked = 0) AS active
 FROM custom_topics t WHERE t.tag IS NOT NULL ORDER BY t.id"""
 
 ITEM_COLUMNS = ("url_hash", "source_key", "source_name", "tier", "url", "title", "snippet",
@@ -412,10 +412,9 @@ def spell_names(text: str | None) -> str | None:
 # ---------------------------------------------------------------- Step 14: the keyword rule
 
 KEYWORD_LANGS = ("en", "ru")
-MIN_KEYWORDS, MAX_KEYWORDS, MAX_KEYWORD_CHARS = 5, 15, 40
+MAX_KEYWORDS, MAX_KEYWORD_CHARS = 15, 40
 KEYWORD_OK = re.compile(r"^\w[\w .'’&-]*$")
 CUSTOM_TAG = re.compile(r"^c\d+$")
-DIGEST = ROOT / "config" / "digest.json"
 
 
 def is_custom(tag) -> bool:
@@ -476,7 +475,7 @@ class KeywordRule:
                 words = [w for lang in KEYWORD_LANGS for w in clean_keywords({}, names)[lang]]
             self.patterns[t["tag"]] = keyword_regex(words)
         if specificity is None:
-            specificity = json.loads(DIGEST.read_text(encoding="utf-8"))["topic_specificity"]
+            specificity = load_digest_config()["topic_specificity"]
         self.specificity = specificity
 
     def __bool__(self) -> bool:
@@ -575,14 +574,6 @@ HEADLINES_SQL = ("SELECT title FROM items WHERE hint_topic = ? AND fetched_at >=
                  "ORDER BY id DESC LIMIT ?")
 
 
-def _answer(text: str) -> dict:
-    text = text.strip()
-    if text.startswith("```"):
-        text = re.sub(r"^```[a-zA-Z]*\s*", "", text)
-        text = re.sub(r"\s*```$", "", text)
-    return json.loads(text)
-
-
 KEYWORDS_REFRESH_DAYS = 7
 MIN_REFRESH_KEYWORDS = 5     # a refresh keeps the old keywords unless the new answer has this many
 
@@ -611,7 +602,7 @@ def backfill_keywords(db, plans, *, limit: int = 5, on_call: Callable | None = N
             res = None
             try:
                 res = p.generate(prompt, KEYWORDS_SCHEMA)
-                kw = clean_keywords((_answer(res.text) or {}).get("keywords"), names)
+                kw = clean_keywords((json.loads(ai.strip_fence(res.text)) or {}).get("keywords"), names)
                 if len(kw["en"]) < 2:
                     raise ValueError("no usable keywords")
             except Exception as exc:

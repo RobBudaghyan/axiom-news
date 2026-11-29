@@ -2,7 +2,7 @@
 #   en:    the English spellings to look for (whole words, case-sensitive).
 #   ru:    the form the translation must use (Step 21: Russian only; French and Armenian removed).
 #          The entries whose English name appears in a batch are put into the translation prompt.
-#   check: a stem the translation must contain (Russian declines names: Пашинян,
+#   ru_check: a stem the translation must contain (Russian declines names: Пашинян,
 #          Пашиняна, Пашиняну all contain "Пашинян"). Defaults to the form itself.
 # A translation that has the English name but not the stem is dropped and redone next hour.
 # Step 14: the FIRST en form is our spelling. A Google headline (headline only) with one of the other

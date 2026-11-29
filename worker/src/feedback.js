@@ -2,18 +2,19 @@
 // it (table feedback) and forwards it to the owner on Telegram with the reader's first name and id.
 // At most 10 a reader in any 24 hours (rolling, like the topic checks). Admin lists the latest 20.
 import { SettingsError } from "./settings.js";
+import { DAY } from "./db.js";
+import { escapeHtml as escHtml } from "./digest.js";
+import { keepLines } from "./i18n.js";
 
 export const FEEDBACK = { max_chars: 1000, per_day: 10, admin_rows: 20 };
-const DAY = 86400;
 
-const escHtml = (s) => String(s ?? "").replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
 const chars = (s) => [...s].length;   // code points, as a reader counts them
 
 // The text to store: one string, trimmed, control characters out (new lines kept), never empty or
 // too long. Throws SettingsError with a code the Mini App shows in the reader's language.
 export function cleanFeedback(raw) {
   if (typeof raw !== "string") throw new SettingsError("feedback_empty");
-  const text = raw.replace(/\r\n?/g, "\n").replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "").replace(/\n{3,}/g, "\n\n").trim();
+  const text = keepLines(raw);
   if (!text) throw new SettingsError("feedback_empty");
   if (chars(text) > FEEDBACK.max_chars) throw new SettingsError("feedback_long", { max: FEEDBACK.max_chars });
   return text;

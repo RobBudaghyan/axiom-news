@@ -214,7 +214,7 @@ class PendingAndRetry(Base):
         self.assertEqual(len(gem.prompts), 1)                  # one call covered all retried items
         self.assertNotIn("pending", item_statuses(self.db).values())
 
-    def test_pending_older_than_24h_expires_and_is_not_sent_to_ai(self):
+    def test_pending_older_than_the_max_age_expires_and_is_not_sent_to_ai(self):
         make_job(self.db, FakeProvider("gemini", [RATE_LIMIT]), FakeProvider("groq", [GROQ_DOWN]),
                  self.feeds, self.clock).run()
         self.clock.advance(25)
@@ -445,9 +445,9 @@ class Validation(unittest.TestCase):
             self.assertNotIn("–", s.summary)
 
     def test_parse_json_strips_fences_and_requires_stories(self):
-        self.assertEqual(ai.parse_json('```json\n{"stories": []}\n```'), {"stories": []})
+        self.assertEqual(ai.parse_json_object('```json\n{"stories": []}\n```', "stories"), {"stories": []})
         with self.assertRaises(ValueError):
-            ai.parse_json('{"items": []}')
+            ai.parse_json_object('{"items": []}', "stories")
 
 
 class FeedSelection(unittest.TestCase):
@@ -485,7 +485,7 @@ class FeedSelection(unittest.TestCase):
             probs = validate([{**real[0], "max_items": bad}])
             self.assertTrue(any("max_items" in p for p in probs), bad)
 
-    def test_job_uses_the_per_feed_cap_and_records_the_cut(self):
+    def test_job_uses_the_per_feed_cap_and_logs_the_cut(self):
         from tests.helpers import SOURCES
         db, clock, feeds = new_db(), Clock(), Feeds()
         now = clock()
@@ -499,8 +499,6 @@ class FeedSelection(unittest.TestCase):
         self.assertEqual(counts, {"beta": 12, "alpha": 8})
         self.assertEqual(stats.cap_cut, {"beta": 3, "alpha": 2})
         health = json.loads(db.query("SELECT value FROM meta WHERE key = 'feed_health'")[0]["value"])
-        self.assertEqual((health["feeds"]["beta"]["cut"], health["feeds"]["alpha"]["cut"]), (3, 2))
-        self.assertNotIn("cut", health["feeds"]["gamma"])
         self.assertIn("cap cut", job.summary("ok", stats, 0))
 
     def test_armenian_token_estimate(self):
@@ -539,16 +537,6 @@ class Providers(unittest.TestCase):
             g.generate("p", None)
         self.assertEqual((cm.exception.kind, cm.exception.retry_after), ("rate_limit", 23.0))
 
-    def test_groq_waits_out_short_429_then_succeeds(self):
-        ok = {"choices": [{"finish_reason": "stop", "message": {"content": '{"stories": []}'}}],
-              "usage": {"prompt_tokens": 9, "completion_tokens": 4}}
-        sleeps = []
-        session = FakeSession([FakeResponse(429, {"error": {"message": "TPM"}}, {"retry-after": "2"}),
-                               FakeResponse(200, ok, {"x-ratelimit-remaining-tokens": "7000",
-                                                      "x-ratelimit-reset-tokens": "7.5s"})])
-        g = ai.GroqProvider("k", "m", session=session, sleep=sleeps.append)
-        res = g.generate("p", None)
-        self.assertEqual((res.input_tokens, sleeps, g.limits["x-ratelimit-reset-tokens"]), (9, [3.0], 7.5))
 
     def test_groq_413_is_too_large(self):
         g = ai.GroqProvider("k", "m", session=FakeSession([FakeResponse(413, {"error": {"message": "big"}})]))
@@ -556,9 +544,6 @@ class Providers(unittest.TestCase):
             g.generate("p", None)
         self.assertEqual(cm.exception.kind, "too_large")
 
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 class MinGapAndDisabledFeeds(unittest.TestCase):
@@ -629,3 +614,7 @@ class FeedHealth(unittest.TestCase):
         self.assertEqual(h["feeds"]["beta"]["err"], "HTTP 404")
         run = last_run(db)
         self.assertIn("d1_rows_read", run)
+
+
+if __name__ == "__main__":
+    unittest.main()

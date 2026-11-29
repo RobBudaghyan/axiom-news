@@ -10,7 +10,15 @@ export { LANGS };
 export const DICTS = { en: EN, ru: RU };   // the order users see (Step 21: French and Armenian removed)
 
 // Owner rule: never an em dash (nor an en dash, a figure dash or a horizontal bar), in any language.
-export const FORBIDDEN = /[‒–—―]/;
+export const FORBIDDEN = /[\u2012-\u2015]/;
+
+// The owner rule applied to a text: a spaced long dash becomes a comma, any other a hyphen.
+export const noDashes = (s) => String(s ?? "").replace(/\s+[\u2012-\u2015]\s+/g, ", ").replace(/[\u2012-\u2015]/g, "-");
+
+// Multi-line text a person wrote (an announcement, a reader's feedback): \r\n as \n, no control
+// characters except new lines, at most two line breaks in a row, trimmed.
+export const keepLines = (s) => String(s ?? "").replace(/\r\n?/g, "\n")
+  .replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "").replace(/\n{3,}/g, "\n\n").trim();
 
 const lookup = (dict, key) => {
   let v = dict;

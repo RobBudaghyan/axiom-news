@@ -89,15 +89,13 @@ def job_with(db, google=None, responder=None, editor_enabled=False, feeds=None, 
 # ---------------------------------------------------------------- which topics are searched
 
 class TestSearchScope(unittest.TestCase):
-    def test_only_topics_with_an_active_unpaused_follower(self):
+    def test_only_topics_with_an_active_follower(self):
         db = new_db()
         add_user(db, 1)
-        add_user(db, 2, paused=1)
         add_user(db, 3, blocked=1)
-        for tid, name in ((1, "Colombia"), (2, "Peru"), (3, "Chile"), (4, "Bolivia")):
+        for tid, name in ((1, "Colombia"), (3, "Chile"), (4, "Bolivia")):
             add_topic(db, tid, name)
         follow(db, 1, 1)
-        follow(db, 2, 2)
         follow(db, 3, 3)          # topic 4: nobody
         google = FakeGoogle()
         j, gem = job_with(db, google)
@@ -107,7 +105,7 @@ class TestSearchScope(unittest.TestCase):
         self.assertIn("c1: Colombia", gem.prompts[0] if gem.prompts else ai.reader_topics_block([t for t in j.ai_topics if t.get("custom")]))
         searched = {r["id"]: r["searched_at"] for r in db.query("SELECT id, searched_at FROM custom_topics")}
         self.assertEqual(searched[1], T0)
-        self.assertTrue(all(searched[t] is None for t in (2, 3, 4)))
+        self.assertTrue(all(searched[t] is None for t in (3, 4)))
 
     def test_a_switched_off_follower_is_not_searched_for(self):
         """Step 13 fixes: the switch. Off = still in the reader's list, but not searched for them;
@@ -585,9 +583,6 @@ class TestNeverFails(unittest.TestCase):
         self.assertTrue(any("Google answered 429" in e for e in self._errors(db)))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class TestEligibleReadOnce(unittest.TestCase):
     """Step 17 (owner): the translation step reuses the eligible rows the Google-link step read, so a run
@@ -612,3 +607,7 @@ class TestEligibleReadOnce(unittest.TestCase):
         st = j.run()
         self.assertIsNotNone(st.translate, "the translation step ran")
         self.assertEqual(len(seen), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -15,13 +15,12 @@ import { runTick } from "../src/cron.js";
 import { adminStatements, shapeAdmin } from "../src/admin.js";
 import { signInitData } from "../src/auth.js";
 import { i18nSource } from "../scripts/stamp-app.mjs";
-import { ALL, OWNER, TOPIC_ROWS, TZ, addStory, addTranslation, addUser, fakeD1, mockFetch, yerevan } from "./helpers.mjs";
+import { ALL, OWNER, TOKEN, TOPIC_ROWS, TZ, addStory, addTranslation, addUser, fakeD1, mockFetch, nowS, yerevan } from "./helpers.mjs";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const read = (p) => readFileSync(`${ROOT}${p}`, "utf8");
 const TOPICS = TOPIC_ROWS.map(([tag, label_en, emoji, sort]) => ({ tag, label_en, emoji, sort, is_default: 1 }));
 const PLURAL_KEYS = new Set(["one", "few", "many", "other"]);
-const TOKEN = "123456:TEST-token-for-unit-tests";
 const SECRET = "s".repeat(40);
 let fetchMock;
 afterEach(() => fetchMock?.restore());
@@ -117,7 +116,7 @@ describe("never an em dash, in any language", () => {
         planDigest(u, [tr], TOPICS, now, CONFIG, { lang }).text,
         planDigest(u, [], TOPICS, now, CONFIG, { lang }).text,
         planDigest({ ...u, last_digest_at: null }, [tr], TOPICS, now, CONFIG, { lang }).text,
-        welcomeText(u, TOPICS, now, true, lang), welcomeText(u, TOPICS, now, false, lang),
+        welcomeText(u, TOPICS, now, lang),
         helpText(u, now, lang), helpText(null, now, lang), helpText({ ...u, paused: 1 }, now, lang), settingsText(lang),
       ];
       for (const x of texts) assert.doesNotMatch(x, FORBIDDEN, `${lang}: ${x}`);
@@ -140,12 +139,12 @@ describe("owner rule: in Russian, digest is always сводка", () => {
     const u = user("ru", { next_digest_at: yerevan(9) + 86400, paused: 0 });
     const s = { ...story("Big news", ["politics_conflicts"], 8), tr_headline: "Большая новость", tr_description: "Текст." };
     for (const x of [planDigest(u, [s], TOPICS, now, CONFIG).text, planDigest(u, [], TOPICS, now, CONFIG).text,
-      welcomeText(u, TOPICS, now, true, "ru"), welcomeText(u, TOPICS, now, false, "ru"), helpText(u, now, "ru"),
+      welcomeText(u, TOPICS, now, "ru"), helpText(u, now, "ru"),
       helpText(null, now, "ru"), settingsText("ru")]) assert.doesNotMatch(x, bad, x);
     assert.doesNotMatch(JSON.stringify(JSON.parse(i18nSource().split(" = ")[1].replace(/;\s*$/, "")).dicts.ru), bad);
     assert.equal(t("ru", "app.hero_label"), "Следующая сводка");
     assert.equal(t("ru", "app.sec_times"), "Время сводок");
-    assert.match(welcomeText(u, TOPICS, now, true, "ru"), /Ваши сводки: /);
+    assert.match(welcomeText(u, TOPICS, now, "ru"), /Ваши сводки: /);
   });
 });
 
@@ -243,11 +242,9 @@ describe("never a mixed-language digest", () => {
 
   test("a quiet note is always in the reader's language; a hidden language means English with no fallback", () => {
     assert.match(planDigest(user("ru"), [], TOPICS, yerevan(20, 5), CONFIG).text, /^<p><b>Добрый вечер, Rob<\/b> · Спокойный период/);
-    const hidden = LANGS.enabled.includes("hy") ? null : planDigest(user("hy"), two(), TOPICS, yerevan(20, 5), CONFIG);
-    if (hidden) {
-      assert.equal(hidden.lang, "en");
-      assert.equal(hidden.fallback, null);
-    }
+    const hidden = planDigest(user("hy"), two(), TOPICS, yerevan(20, 5), CONFIG);   // Armenian was removed in Step 21
+    assert.equal(hidden.lang, "en");
+    assert.equal(hidden.fallback, null);
   });
 
   test("candidate SQL: a translation counts only while it was made from the current English text", async () => {
@@ -313,7 +310,7 @@ describe("language defaults and the language setting", () => {
     assert.equal(chooseLang("RU"), "ru");
     assert.equal(chooseLang("de"), "en");
     assert.equal(chooseLang(undefined), "en");
-    assert.equal(chooseLang("hy"), LANGS.enabled.includes("hy") ? "hy" : "en");
+    assert.equal(chooseLang("hy"), "en");   // a removed language
     assert.equal(effectiveLang({ lang: "xx" }), "en");
   });
 
@@ -333,7 +330,7 @@ describe("language defaults and the language setting", () => {
   });
 
   test("first /start from other Telegram languages: ru-RU is Russian; a hidden or unknown one is English", async () => {
-    for (const [code, want] of [["ru-RU", "ru"], ["de", "en"], [undefined, "en"], ["hy", LANGS.enabled.includes("hy") ? "hy" : "en"]]) {
+    for (const [code, want] of [["ru-RU", "ru"], ["de", "en"], [undefined, "en"], ["hy", "en"]]) {
       const { binding, sqlite } = fakeD1();
       fetchMock = mockFetch(() => undefined);
       await worker.fetch(post("/start", { id: OWNER, first_name: "Rob", language_code: code }), env(binding));
@@ -358,8 +355,7 @@ describe("language defaults and the language setting", () => {
     assert.match(fetchMock.calls[2].body.text, /^🕘 Ваши сводки: 09:00, 14:00 и 20:00/);
   });
 
-  const nowS = () => Math.floor(Date.now() / 1000);
-  const initFor = (id, code) => signInitData({ query_id: "AAE1", auth_date: String(nowS()), signature: "sig",
+    const initFor = (id, code) => signInitData({ query_id: "AAE1", auth_date: String(nowS()), signature: "sig",
     user: JSON.stringify({ id, first_name: "Rob", language_code: code }) }, TOKEN);
   async function call(binding, path, init, body) {
     const res = await worker.fetch(new Request(`https://w.test${path}`, { method: "POST",
@@ -390,7 +386,7 @@ describe("language defaults and the language setting", () => {
     assert.equal(ok.body.user.lang, "ru");
     assert.equal(ok.body.topics[0].label, "Политика и конфликты");
     assert.deepEqual(fetchMock.calls.map((c) => c.url.split("/").pop()).sort(), ["setChatMenuButton", "setMyCommands"]);
-    for (const bad of ["xx", 5, ...(LANGS.enabled.includes("fr") ? [] : ["fr"])]) {
+    for (const bad of ["xx", 5, "fr"]) {
       const r = await call(binding, "/api/settings", init, { lang: bad });
       assert.equal(r.status, 400);
       assert.equal(r.body.code, "lang_bad");

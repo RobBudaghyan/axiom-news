@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import worker, { HOURLY_CRON, envName, switches } from "../src/index.js";
 import { signInitData } from "../src/auth.js";
-import { OWNER, addStory, addUser, fakeD1, mockFetch } from "./helpers.mjs";
+import { OWNER, addStory, addUser, fakeD1, mockFetch, nowS } from "./helpers.mjs";
 
 let fetchMock;
 afterEach(() => fetchMock?.restore());
@@ -16,7 +16,6 @@ const base = (binding, vars) => ({ DB: binding, TELEGRAM_BOT_TOKEN: "TOKEN", TEL
   GITHUB_REF: "main", APP_URL: "https://w.test/app/", ...vars });
 const PROD = { ENV_NAME: "production", USER_SENDS: "off", JOB_DISPATCH: "on", SEND_STUB: "off", HEALTH_ALERTS: "on" };
 const STAGING = { ENV_NAME: "staging", USER_SENDS: "on", JOB_DISPATCH: "off", SEND_STUB: "off", HEALTH_ALERTS: "off" };
-const nowS = () => Math.floor(Date.now() / 1000);
 function dueSetup() {
   const { binding, sqlite } = fakeD1();
   const now = nowS();

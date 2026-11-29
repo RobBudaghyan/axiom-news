@@ -10,13 +10,11 @@ import { readFileSync } from "node:fs";
 import worker from "../src/index.js";
 import { signInitData } from "../src/auth.js";
 import { DICTS, commandList, t } from "../src/i18n.js";
-import { ALL, OWNER, addUser, fakeD1, mockFetch } from "./helpers.mjs";
+import { ALL, OWNER, TOKEN, addUser, fakeD1, mockFetch, nowS } from "./helpers.mjs";
 
-const TOKEN = "123456:TEST-token-for-unit-tests";
 const READER = 555;
 let fetchMock;
 afterEach(() => fetchMock?.restore());
-const nowS = () => Math.floor(Date.now() / 1000);
 const initFor = (id) => signInitData({ query_id: "AAE1", user: JSON.stringify({ id, first_name: "Ani", language_code: "en" }),
   auth_date: String(nowS()) }, TOKEN);
 const env = (binding) => ({ DB: binding, TELEGRAM_BOT_TOKEN: TOKEN, TELEGRAM_WEBHOOK_SECRET: "s".repeat(40), OWNER_TELEGRAM_ID: String(OWNER) });
@@ -165,7 +163,7 @@ describe("Step 18: wording and the command menu", () => {
       assert.ok(!cmds.includes("support") && !cmds.includes("paysupport"), lang);
     }
     const bot = readFileSync(new URL("../src/bot.js", import.meta.url), "utf8");
-    assert.ok(bot.includes("/^\\/support(@\\w+)?(\\s|$)/") && bot.includes("/^\\/paysupport(@\\w+)?"), "both commands are still handled");
+    assert.ok(bot.includes('isCommand(text, "support")') && bot.includes("/^\\/paysupport(@\\w+)?"), "both commands are still handled");
   });
   test("Delete my data and its Delete button use the brand red, not the orange", () => {
     const css = readFileSync(new URL("../public/app/app.css", import.meta.url), "utf8");

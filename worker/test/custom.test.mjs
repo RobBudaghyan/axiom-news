@@ -12,15 +12,13 @@ import { runTick } from "../src/cron.js";
 import { assess, pacificDay, guardState } from "../src/guard.js";
 import { NEUTRAL_EMOJI, asTopicRows, cleanEmoji, guardAlert, normName, publicCustom, validateAnswer, withCustomTopics } from "../src/custom.js";
 import { validatePatch } from "../src/settings.js";
-import { ALL, OWNER, TZ, addStory, addUser, fakeD1, mockFetch, yerevan } from "./helpers.mjs";
+import { ALL, OWNER, TOKEN, TZ, addStory, addUser, fakeD1, mockFetch, nowS, yerevan } from "./helpers.mjs";
 import { geminiResponse, isGemini, isGroq, promptOf, topicAnswer } from "./fake-ai.mjs";
 
-const TOKEN = "123456:TEST-token-for-unit-tests";
 const A = 701, B = 702, C = 703;
 let fetchMock;
 afterEach(() => fetchMock?.restore());
 
-const nowS = () => Math.floor(Date.now() / 1000);
 const initFor = (id, lang = "en") => signInitData({ query_id: "AAE1", auth_date: String(nowS()), signature: "sig",
   user: JSON.stringify({ id, first_name: `U${id}`, language_code: lang }) }, TOKEN);
 const env = (binding, extra = {}) => ({ DB: binding, TELEGRAM_BOT_TOKEN: TOKEN, TELEGRAM_WEBHOOK_SECRET: "s".repeat(40),

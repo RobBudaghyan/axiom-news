@@ -5,6 +5,7 @@
 // Worker invocations that ended over a limit (status exceededCpu, also exceededMemory) since the last
 // check, for both Workers. The owner gets at most one alert a UTC day for D1 and one for CPU.
 // Waiting for the API is not CPU time; the answer is a few hundred bytes.
+import { metaPut, utcDay } from "./db.js";
 
 export const D1_LIMITS = { rows_read: 5_000_000, rows_written: 100_000 };
 export const ALERT_SHARE = 0.8;
@@ -25,7 +26,7 @@ export const USAGE_QUERY = `query Usage($account: String!, $day: Date!, $yday: D
   } }
 }`;
 
-export const utcDay = (now) => new Date(now * 1000).toISOString().slice(0, 10);
+export { utcDay };   // kept for callers that import it from here
 export const yesterday = (now) => utcDay(now - 86400);
 
 // The analytics answer -> {r, w, yr, yw, over: [{script, status, n}]} (yr, yw: yesterday, null if the
@@ -86,10 +87,7 @@ export function assessUsage(got, prev, now, limits = D1_LIMITS, share = ALERT_SH
 }
 
 export const stateStatement = () => ({ sql: "SELECT value FROM meta WHERE key = ?1", params: [STATE_KEY] });
-export const saveStatement = (state) => ({
-  sql: "INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-  params: [STATE_KEY, JSON.stringify(state)],
-});
+export const saveStatement = (state) => metaPut(STATE_KEY, state);
 
 // The hourly check. io: {fetch, alert(text)}. Returns a short summary for the tick log.
 export async function checkUsage(db, env, now, io) {

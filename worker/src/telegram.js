@@ -23,7 +23,7 @@ export async function tgCall(token, method, body) {
   return data.result;
 }
 
-// A message in HTML parse mode, link previews off (owner alerts, the Step 8 fold test).
+// A message in HTML parse mode, link previews off (announcements, reminders, feedback to the owner).
 export function sendHtml(token, chatId, text, extra = {}) {
   return tgCall(token, "sendMessage", {
     chat_id: chatId, text, parse_mode: "HTML", link_preview_options: { is_disabled: true }, ...extra,
@@ -38,7 +38,7 @@ export function sendRich(token, chatId, html, extra = {}) {
   });
 }
 
-// A digest, the way its layout says (plan.kind), with any extra fields (the Settings button).
+// A digest, the way its layout says (plan.kind: "rich" since Step 11), with any extra fields.
 export function sendDigestMessage(token, chatId, text, { kind = "html", ...extra } = {}) {
   return kind === "rich" ? sendRich(token, chatId, text, extra) : sendHtml(token, chatId, text, extra);
 }
@@ -48,6 +48,6 @@ export function sendPlain(token, chatId, text, extra = {}) {
 }
 
 // An inline "Open settings" button that opens the Mini App (works in private chats).
-export function settingsButton(appUrl, text = "Open settings") {
+export function settingsButton(appUrl, text) {
   return { reply_markup: { inline_keyboard: [[{ text, web_app: { url: appUrl } }]] } };
 }

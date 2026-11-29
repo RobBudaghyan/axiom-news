@@ -11,18 +11,15 @@ import { allTopicsOff, runTick } from "../src/cron.js";
 import { SettingsError, validatePatch } from "../src/settings.js";
 import { CONFIG, FIXED_OFFSETS, candidateStatement, localParts, nextSlot, qualifies } from "../src/digest.js";
 import { validZone } from "../src/settings.js";
-import { pauseStatements } from "../scripts/migrate-pause.mjs";
-import { ALL, OWNER, addStory, addUser, fakeD1, mockFetch, yerevan } from "./helpers.mjs";
+import { ALL, OWNER, TOKEN, addStory, addUser, fakeD1, mockFetch, nowS, yerevan } from "./helpers.mjs";
 
 const DICTS = Object.fromEntries(["en", "ru"].map((l) =>
   [l, JSON.parse(readFileSync(fileURLToPath(new URL(`../../config/i18n/${l}.json`, import.meta.url)), "utf8"))]));
 const read = (p) => readFileSync(fileURLToPath(new URL(`../public/${p}`, import.meta.url)), "utf8");
-const TOKEN = "123456:TEST-token-for-unit-tests";
 let fetchMock;
 afterEach(() => fetchMock?.restore());
 const env = (binding) => ({ DB: binding, TELEGRAM_BOT_TOKEN: TOKEN, TELEGRAM_WEBHOOK_SECRET: "s".repeat(40),
   OWNER_TELEGRAM_ID: String(OWNER), APP_URL: "https://w.test/app/" });
-const nowS = () => Math.floor(Date.now() / 1000);
 async function api(binding, path, id, body) {
   const init = await signInitData({ query_id: "q", user: JSON.stringify({ id, first_name: "Nora", language_code: "en" }),
     auth_date: String(nowS()) }, TOKEN);
@@ -81,20 +78,6 @@ describe("Step 16: no Pause, every topic may be off", () => {
     assert.equal(fetchMock.calls.filter((c) => /\/send(Message|RichMessage)$/.test(c.url)).length, 0);
   });
 
-  test("migration: a paused reader keeps their topics but all switched off, and is no longer paused", () => {
-    const { sqlite } = fakeD1();
-    addUser(sqlite, { id: 5, paused: 1 });
-    addUser(sqlite, { id: 6 });
-    sqlite.prepare("INSERT INTO custom_topics (id, tag, names, emoji, definition, queries, boost_max, created_at) VALUES (1, 'c1', ?, '🇨🇴', 'd', '[]', 2, 1)").run(COL);
-    sqlite.prepare("INSERT INTO custom_follows (user_id, topic_id, at, enabled) VALUES (5, 1, 1, 1), (6, 1, 1, 1)").run();
-    for (const s of pauseStatements(5)) sqlite.prepare(s.sql).run(...s.params);
-    const u = sqlite.prepare("SELECT topics, paused FROM users WHERE id = 5").get();
-    assert.deepEqual([u.topics, u.paused], ["[]", 0]);
-    assert.equal(sqlite.prepare("SELECT enabled FROM custom_follows WHERE user_id = 5").get().enabled, 0);
-    assert.equal(sqlite.prepare("SELECT count(*) AS n FROM custom_follows WHERE user_id = 5").get().n, 1, "the topic stays in the list");
-    assert.equal(sqlite.prepare("SELECT enabled FROM custom_follows WHERE user_id = 6").get().enabled, 1, "others untouched");
-    assert.equal(sqlite.prepare("SELECT topics FROM users WHERE id = 6").get().topics, JSON.stringify(ALL));
-  });
 });
 
 describe("Step 16: digest length (main topics bar 7, custom topics keep 6)", () => {

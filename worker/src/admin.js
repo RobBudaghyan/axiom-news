@@ -3,9 +3,10 @@
 import { CONFIG, parseList } from "./digest.js";
 import { LANGS } from "./i18n.js";
 import { shapeSpend, spendStatement } from "./spend.js";
+import { DAY, parseJson, utcDay } from "./db.js";
+import { D1_LIMITS } from "./usage.js";
 
-const H = 3600, DAY = 86400;
-export const D1_FREE = { rows_read: 5_000_000, rows_written: 100_000 };   // per day, reset 00:00 UTC
+const H = 3600;
 export const ON_TIME_S = 70 * 60;   // the job should start every hour at about :07
 const STUCK_S = 30 * 60;
 const NO_SUCCESS_S = 3 * H;
@@ -35,7 +36,7 @@ export const RUN_ON_TIME = [7 * 60, 17 * 60];   // seconds after the hour
 const DAY_SQL = (col) => `strftime('%Y-%m-%d', ${col}, 'unixepoch')`;
 export function healthStatements(now) {
   const from = Math.floor(now / DAY) * DAY - (HEALTH_DAYS - 1) * DAY;
-  const fromDay = new Date(from * 1000).toISOString().slice(0, 10);
+  const fromDay = utcDay(from);
   return [
     { sql: `SELECT ${DAY_SQL("started_at")} AS day, count(*) AS runs, ` +
            `sum((started_at % 3600) BETWEEN ?2 AND ?3) AS on_time, sum(status = 'ok') AS full FROM job_runs ` +
@@ -57,7 +58,7 @@ export function healthDays([runs = [], stats = [], english = [], holds = [], spe
   const out = [];
   for (let i = 0; i < HEALTH_DAYS; i++) {
     const start = today0 - i * DAY;
-    const day = new Date(start * 1000).toISOString().slice(0, 10);
+    const day = utcDay(start);
     const passed = now - start;
     const expected = i > 0 ? 24 : passed >= RUN_ON_TIME[0] ? Math.min(24, Math.floor((passed - RUN_ON_TIME[0]) / H) + 1) : 0;
     const r = R.get(day), s = S.get(day);
@@ -158,9 +159,6 @@ function statsRow(r) {
   return out;
 }
 
-function jsonOr(value, fallback) {
-  try { return JSON.parse(value ?? "null") ?? fallback; } catch { return fallback; }
-}
 
 export function feedReport(health, now, cfg = CONFIG) {
   const feeds = health?.feeds ?? {};
@@ -196,7 +194,7 @@ export function shapeAdmin(rows, now, cfg = CONFIG) {
   if (!onTime) problems.push("The hourly news job is late.");
   const level = failed || stuck || noSuccess ? "bad" : (!onTime || alert || last?.status === "partial") ? "warn" : "ok";
 
-  const d1w = jsonOr(meta.d1_worker, null);
+  const d1w = parseJson(meta.d1_worker, null);
   const today = Math.floor(now / DAY);
   const worker = d1w && d1w.day === today ? { r: num(d1w.r), w: num(d1w.w) } : { r: 0, w: 0 };
   const job = { r: num(jobD1?.r), w: num(jobD1?.w), runs: num(jobD1?.runs) };
@@ -212,15 +210,15 @@ export function shapeAdmin(rows, now, cfg = CONFIG) {
     })(),
   }));
 
-  const utcDay = new Date(now * 1000).toISOString().slice(0, 10);
-  const dd = jsonOr(meta.digest_day, null);
-  const deliveries = dd && dd.day === utcDay
+  const todayUtc = utcDay(now);
+  const dd = parseJson(meta.digest_day, null);
+  const deliveries = dd && dd.day === todayUtc
     ? { sent: num(dd.sent), quiet: num(dd.quiet), failed: num(dd.failed), blocked: num(dd.blocked), stories: num(dd.stories) }
     : { sent: 0, quiet: 0, failed: 0, blocked: 0, stories: 0 };
 
   return {
     now,
-    today: { day: utcDay, stories: num(today0?.n), strong: num(today0?.strong), deliveries },   // Step 18
+    today: { day: todayUtc, stories: num(today0?.n), strong: num(today0?.strong), deliveries },   // Step 18
     health: {
       level, problems,
       last_run: last ? {
@@ -232,7 +230,7 @@ export function shapeAdmin(rows, now, cfg = CONFIG) {
       trigger: { on_time: onTime, last_started_at: last?.started_at ?? null },
       alert,
       main_key: (() => {   // Step 21: the job's last word on the main Gemini key (meta.main_key)
-        const k = jsonOr(meta.main_key, null);
+        const k = parseJson(meta.main_key, null);
         return k ? { dead: k.dead ?? null, at: num(k.at) } : null;
       })(),
     },
@@ -245,7 +243,7 @@ export function shapeAdmin(rows, now, cfg = CONFIG) {
         "7d": { calls: num(m.calls_7d), ok: num(m.ok_7d), input_tokens: num(m.in_7d), output_tokens: num(m.out_7d) },
       })),
     },
-    feeds: feedReport(jsonOr(meta.feed_health, null), now, cfg),
+    feeds: feedReport(parseJson(meta.feed_health, null), now, cfg),
     emergency: shapeSpend(spend0, now),   // Step 20
     runs: runs.map((r) => ({ id: r.id, started_at: r.started_at, status: r.status, provider: r.provider ?? null,
       duration_s: r.finished_at ? r.finished_at - r.started_at : null, items_in: num(r.items_pending_in),
@@ -261,14 +259,14 @@ export function shapeAdmin(rows, now, cfg = CONFIG) {
     errors: errors.map((e) => ({ at: e.at, component: e.component, message: String(e.message).slice(0, 400) })),
     d1: {
       day_start: today * DAY, job, worker,
-      rows_read: job.r + worker.r, rows_written: job.w + worker.w, limits: D1_FREE,
+      rows_read: job.r + worker.r, rows_written: job.w + worker.w, limits: D1_LIMITS,
       // Step 17: Cloudflare's own numbers for the whole account (both copies), checked hourly
       account: (() => {
-        const u = jsonOr(meta.cf_usage, null);
-        return u && u.day === new Date(now * 1000).toISOString().slice(0, 10)
+        const u = parseJson(meta.cf_usage, null);
+        return u && u.day === utcDay(now)
           ? { r: num(u.r), w: num(u.w), cpu: num(u.cpu), at: num(u.at),
               // Step 17c: yesterday's totals, for the summary line
-              y: u.y && u.y.day === new Date((now - DAY) * 1000).toISOString().slice(0, 10) ? { r: num(u.y.r), w: num(u.y.w) } : null }
+              y: u.y && u.y.day === utcDay(now - DAY) ? { r: num(u.y.r), w: num(u.y.w) } : null }
           : null;
       })(),
     },

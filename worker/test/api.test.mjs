@@ -5,19 +5,17 @@ import { test, describe, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import worker from "../src/index.js";
 import { signInitData, verifyInitData, dataCheckString } from "../src/auth.js";
-import { SettingsError, TZ_AUTO, TZ_MANUAL, allowedTimes, nextDigestAfterChange, roundTimes, validatePatch } from "../src/settings.js";
+import { SettingsError, TZ_AUTO, TZ_MANUAL, allowedTimes, nextDigestAfterChange, validatePatch } from "../src/settings.js";
 import { feedReport, shapeAdmin, adminStatements } from "../src/admin.js";
 import { CONFIG, nextSlot } from "../src/digest.js";
 import { shouldFlushUsage, takeUsage, usageStatement } from "../src/db.js";
 import { runTick } from "../src/cron.js";
-import { ALL, OWNER, TZ, addStory, addUser, fakeD1, mockFetch, yerevan } from "./helpers.mjs";
+import { ALL, OWNER, TOKEN, TZ, addStory, addUser, fakeD1, mockFetch, nowS, yerevan } from "./helpers.mjs";
 
-const TOKEN = "123456:TEST-token-for-unit-tests";
 const FRIEND = 777;
 let fetchMock;
 afterEach(() => fetchMock?.restore());
 
-const nowS = () => Math.floor(Date.now() / 1000);
 const tgUser = (id, first = "Ruben") => JSON.stringify({ id, first_name: first, language_code: "en" });
 const initFor = (id, authDate = nowS(), token = TOKEN) =>
   signInitData({ query_id: "AAE1", user: tgUser(id), auth_date: String(authDate), signature: "sig" }, token);
@@ -160,13 +158,6 @@ describe("settings validation", () => {
     assert.equal(sqlite.prepare("SELECT digest_times FROM users").get().digest_times, '["09:00","14:00","20:00"]');
   });
 
-  test("old half-hour times move to the nearest hour (a half hour rounds up), within 06:00-23:00", () => {
-    assert.deepEqual(roundTimes(["08:30", "14:00", "20:00"]), ["09:00", "14:00", "20:00"]);
-    assert.deepEqual(roundTimes(["07:30", "08:00", "22:30"]), ["08:00", "23:00"]);       // 07:30 and 08:00 merge
-    assert.deepEqual(roundTimes(["05:00", "23:30", "08:15", "12:45"]), ["06:00", "08:00", "13:00", "23:00"]);
-    assert.deepEqual(roundTimes(["07:00"]), ["07:00"]);                                  // unchanged
-    assert.deepEqual(roundTimes([]), CONFIG.default_times);
-  });
 });
 
 describe("next_digest_at recompute", () => {
@@ -191,13 +182,6 @@ describe("next_digest_at recompute", () => {
     const now = yerevan(14, 3);
     const before = { ...base, next_digest_at: yerevan(14) };
     assert.equal(nextDigestAfterChange(before, { ...before, topics: '["armenia"]' }, now), yerevan(14));
-    assert.equal(nextDigestAfterChange(before, { ...before, paused: 1 }, now), yerevan(20));   // pausing drops it
-  });
-
-  test("resuming after a pause starts at the next slot, not a stale one", () => {
-    const now = yerevan(14, 3);
-    const before = { ...base, paused: 1, next_digest_at: yerevan(14) };
-    assert.equal(nextDigestAfterChange(before, { ...before, paused: 0 }, now), yerevan(20));
   });
 
   test("saving through the API writes the setting and the new next_digest_at", async () => {

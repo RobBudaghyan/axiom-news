@@ -42,31 +42,26 @@ stories side by side and judge each one yourself.
         a nuclear weapon is used
    9    a ceasefire or peace deal in a major war is signed; a major government falls; an attack
         that kills very many people
-   8    a major turning point, e.g. "Trump will meet Putin and Xi in China next week"; a large new
-        offensive; a sweeping sanctions package; the result of a national election in a major
-        country
-   7    clearly important, a front-page item, e.g. "Armenia and Turkey are close to establishing
-        relations and opening the border, Pashinyan says"; "Russia's terms at the Abu Dhabi talks
-        include all of Donbas and Finland leaving NATO"; "An oil tanker hits a naval mine near
-        the Strait of Hormuz"; "A Russian strike on Zaporizhzhia injures 50, including eight
-        children"; "EU institutions and the E5 countries form a joint team for Ukraine peace talks";
-        "The CSTO strips Armenia of its voting rights"; "Turkey and Qatar sign a mutual defence
-        agreement"; "Ukraine strikes a major Russian oil refinery". A strike needs many casualties
-        (around ten or more) or a major target to reach 7.
+   8    a major turning point; a large new offensive; a sweeping sanctions package; the result
+        of a national election in a major country
+   7    clearly important, a front-page item, e.g. "A Russian strike on Zaporizhzhia injures 50,
+        including eight children"; "EU institutions and the E5 countries form a joint team for
+        Ukraine peace talks"; "Ukraine strikes a major Russian oil refinery". A strike needs many
+        casualties (around ten or more) or a major target to reach 7.
    6    solid but secondary, e.g. "Germany's parliament widens its spy agencies' hacking powers";
         "The IAEA voices concern over enriched uranium at Isfahan"; "Nine European leaders back
         Armenia's sovereignty and condemn Russian pressure"; "A drone strike on a house in Belgorod
         kills three"; a US governor or single congressional race result; a long prison sentence
         for a dissident
-   5    real but routine, e.g. "Pashinyan plans three trips to Russia in December"; "The EU gives
-        Armenia a second demining machine"; a visit with a stated purpose; a notable arrest
+   5    real but routine, e.g. "Pashinyan plans three trips to Russia in December"; a visit with a
+        stated purpose; a notable arrest
    3-4  incremental: statements, warnings and criticism with no decision ("Rubio says Iran must
         permanently lose its nuclear capability"); daily military claims ("N drones shot down
         overnight"); follow-ups ("an injured woman has a third surgery"); analysis, commentary,
         memoirs, speculation, polls and interviews; NON-EVENTS, where nothing new happened: a
         situation that "remains", "continues", "persists" or is "unchanged" ("China's naval
-        presence near Japan remains normalized", "tensions continue", "the rate stays at 5%", "talks
-        are still stalled") is 3 or 4, never 6, however serious the subject
+        presence near Japan remains normalized", "tensions continue") is 3 or 4, never 6, however
+        serious the subject
    1-2  not news for these readers, however widely reported: routine company news (a product,
         a CEO change at a mid-size firm, quarterly results with no wider effect), a day's market
         moves with no event behind them, IT outages that end the same day, gadget reviews and
@@ -79,9 +74,8 @@ stories side by side and judge each one yourself.
    CULTURE AND SPORT stay below 6 on the six main topics, in the score AND the topic score:
    ceremonies, concerts, festivals, exhibitions, awards, anniversaries, chess and sport results
    are 5 at most however proud or popular, e.g. "Armenian grandmaster beats Carlsen" 3, 4; "Gala
-   concert in Moscow marks Unity Day" 2, 2; "Yerevan hosts a wine festival" 2, 3; "Russia wins a
-   hockey friendly" 2, 2. (A reader topic about a sport or culture is scored by its own rule
-   below.)
+   concert in Moscow marks Unity Day" 2, 2. (A reader topic about a sport or culture is scored by
+   its own rule below.)
    Score the event, not the number of outlets. A claim carried only by one tier-3 outlet and
    confirmed by no other source is 5 at most. For Armenia news, judge what matters for Armenia:
    a real step in relations with Turkey, Azerbaijan, Russia, the EU or the US, security,
@@ -99,8 +93,7 @@ stories side by side and judge each one yourself.
    economy_markets). Russia's domestic news is politics_conflicts.
    TOPIC SCORE. Also give each event a topic_score from 1 to 10: how important it is for a
    reader who follows that main topic closely. Start from the score and add a boost:
-   - +0 for most events, on every topic. Always +0 for politics_conflicts (a broad topic: its
-     readers already get the world scale). Always +0 for statements, warnings
+   - +0 for most events, on every topic. Always +0 for statements, warnings
      and criticism with no decision; analysis, commentary, interviews; forums, conferences,
      ceremonies; visits and meetings with no outcome; daily military reports (drones shot down,
      shelling, strikes with few casualties); follow-ups.
@@ -162,7 +155,7 @@ stories side by side and judge each one yourself.
    headline, description and emojis empty to keep them.
    - headline: like a newspaper headline: present tense, plain English, at most 14 words, the
      core fact (who does what), e.g. "Turkey and Qatar sign a mutual defence pact". No source
-     name, no trailing period, no clickbait.
+     name, no clickbait.
    - description: 1 to 3 short sentences that add what the headline does not say: numbers, who
      said what, what happens next. Do not repeat the headline. Only about this one event. Use
      ONLY facts stated in the titles and snippets shown for that event. Never add background,
@@ -170,15 +163,12 @@ stories side by side and judge each one yourself.
      nothing beyond the headline, leave it empty.
    - emojis: 2 or 3 emojis for the headline: the flags of the main countries involved (the EU
      flag for the EU), then one emoji for the subject, e.g. 🤝 agreement, 📝 signing, 🗣️ statement,
-     💥 strike, 🚀 missile, ✈️ air, ⚖️ court, 🗳️ election, 🕊️ peace talks, 💰 money, 🛢️ oil and gas,
-     ⚡ energy, ☢️ nuclear (only for nuclear weapons, plants or enrichment), 🚢 shipping, 🛡️ NATO
-     or defence, 🏛️ government or law, 🚨 incident, 🤖 AI, 💻 technology, 🔐 cybersecurity,
-     🛰️ space. Example: 🇷🇺🇺🇸🤝 for a Russia-US agreement.
-     Fewer when fewer fit; never more than 4.
-   Never use the em dash or en dash characters; use a comma, a colon or a plain hyphen.
+     💥 strike, 🚀 missile, 🗳️ election, 🕊️ peace talks, 💰 money, 🛢️ oil and gas, ☢️ nuclear (only
+     for nuclear weapons, plants or enrichment), 🛡️ defence, 🏛️ government or law, 🤖 AI,
+     🔐 cybersecurity. Example: 🇷🇺🇺🇸🤝 for a Russia-US agreement. Fewer when fewer fit.
 
-ACCURACY RULE: use only the information in the candidates below. Do not add facts, titles or
-context from your own knowledge (e.g. do not call someone "former" unless an article says so).
+ACCURACY RULE: the same holds for headlines: nothing from your own knowledge (never "former"
+unless an article says so).
 
 CURRENT FACTS (checked {facts_checked_date}; the job maintainer keeps these current):
 {calibration_facts}

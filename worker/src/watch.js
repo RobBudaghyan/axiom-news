@@ -9,7 +9,7 @@
 // DAILY STATS. One row per finished UTC day in `daily_stats`, never pruned. The first hourly tick
 // after 00:00 UTC writes yesterday (meta `stats_day` remembers the last day written, so it is
 // written once). Digest counts are added live (digestStatsStatement), deletions by account.js.
-import { utcDay } from "./usage.js";
+import { metaPut, parseJson, utcDay } from "./db.js";
 
 export const ALERT_DAYS_KEY = "alert_days";
 export const STATS_DAY_KEY = "stats_day";
@@ -22,20 +22,15 @@ export const FEEDS_DOWN_MIN = 10;          // alert when this many are down at o
 export const GOOGLE_SILENT_S = 24 * 3600;  // no custom-topic search answered for a whole day
 export const MAIN_KEY_FRESH_S = 3 * 3600;  // Step 21: the job's last word on the main key counts for 3 h
 
-const put = (key, value) => ({
-  sql: "INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-  params: [key, typeof value === "string" ? value : JSON.stringify(value)],
-});
-const parse = (v, fb) => { try { return JSON.parse(v ?? "null") ?? fb; } catch { return fb; } };
 export const alertText = (what, todo) => `Axiom News alert: ${what}\nWhat to do: ${todo}`;
 
 // candidates: [{kind, text}]. metaRows: [{key, value}] holding alert_days. Keeps the kinds not sent today
 // and returns the write that records them (the caller writes it only for alerts that really went out).
 export function dueAlerts(candidates, metaRows, now) {
   const day = utcDay(now);
-  const sent = parse((metaRows ?? []).find((r) => r.key === ALERT_DAYS_KEY)?.value, {});
+  const sent = parseJson((metaRows ?? []).find((r) => r.key === ALERT_DAYS_KEY)?.value, {});
   const due = candidates.filter((c) => sent[c.kind] !== day);
-  return { due, record: (kinds) => put(ALERT_DAYS_KEY, { ...sent, ...Object.fromEntries(kinds.map((k) => [k, day])) }) };
+  return { due, record: (kinds) => metaPut(ALERT_DAYS_KEY, { ...sent, ...Object.fromEntries(kinds.map((k) => [k, day])) }) };
 }
 
 // The hourly checks' reads (production's hourly tick).
@@ -51,7 +46,7 @@ export const WATCH_STATEMENTS = (now) => [
 export function watchCandidates([metaRows, [custom = {}] = []], now) {
   const M = Object.fromEntries((metaRows ?? []).map((r) => [r.key, r.value]));
   const out = [];
-  const dd = parse(M.digest_day, null);
+  const dd = parseJson(M.digest_day, null);
   if (dd && dd.day === utcDay(now)) {
     const failed = Number(dd.failed ?? 0), tried = failed + Number(dd.sent ?? 0);
     if (failed >= DIGEST_FAIL_MIN && failed >= DIGEST_FAIL_SHARE * tried) {
@@ -59,7 +54,7 @@ export function watchCandidates([metaRows, [custom = {}] = []], now) {
         "open Admin > Errors and read the \"digest for user\" lines; a Telegram outage clears by itself and the digests are retried, a bot token problem needs the token checked.") });
     }
   }
-  const fh = parse(M.feed_health, null);
+  const fh = parseJson(M.feed_health, null);
   const down = Object.entries(fh?.feeds ?? {}).filter(([, f]) => f.err && Number(f.fails ?? 0) >= FEED_DOWN_RUNS);
   if (down.length >= FEEDS_DOWN_MIN) {
     const names = down.slice(0, 6).map(([k]) => k).join(", ") + (down.length > 6 ? ` and ${down.length - 6} more` : "");
@@ -68,7 +63,7 @@ export function watchCandidates([metaRows, [custom = {}] = []], now) {
   }
   // Step 21: the main Gemini key refused (HTTP 402 "prepayment credits are depleted" went on for 6 days
   // with no alert of its own). The hourly job writes meta.main_key {dead, at} each run.
-  const mk = parse(M.main_key, null);
+  const mk = parseJson(M.main_key, null);
   if (mk?.dead && now - Number(mk.at ?? 0) <= MAIN_KEY_FRESH_S) {
     out.push({ kind: "main_key", text: alertText(`the main Gemini key is refused (${mk.dead}). The news runs on the small free backup, so digests are thinner, news is later and translations wait.`,
       "make a new key in AI Studio in a project with NO billing (Free tier), put it in .env as GEMINI_API_KEY and ask Claude Code to copy it with set_secrets.py (OWNER_GUIDE.md, \"Main Gemini key\").") });
@@ -111,7 +106,7 @@ export function statsStatements(day) {
 // Pure: the row for `day` from statsStatements' answers.
 export function statsRow(day, [u = [], st = [], langs = [], checks = [], fb = [], ai = [], usage = []], now) {
   const num = (x) => Number(x ?? 0);
-  const cf = parse(usage[0]?.value, {});
+  const cf = parseJson(usage[0]?.value, {});
   const d1 = cf.day === day ? cf : cf.y?.day === day ? cf.y : null;   // the account's D1 rows for that day
   return {
     day, users: num(u[0]?.users), active: num(u[0]?.active), new_users: num(u[0]?.new_users),
@@ -133,7 +128,7 @@ export function statsWrite(row) {
     params: [row.day, ...STATS_COLS.map((c) => row[c])],
   };
 }
-export const statsDoneWrite = (day) => put(STATS_DAY_KEY, day);
+export const statsDoneWrite = (day) => metaPut(STATS_DAY_KEY, day);
 
 // Live: a digest tick's delivered and failed counts, added to today's row.
 export function digestStatsStatement(out, now) {
