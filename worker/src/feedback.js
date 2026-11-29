@@ -2,7 +2,7 @@
 // it (table feedback) and forwards it to the owner on Telegram with the reader's first name and id.
 // At most 10 a reader in any 24 hours (rolling, like the topic checks). Admin lists the latest 20.
 import { SettingsError } from "./settings.js";
-import { DAY } from "./db.js";
+import { DAY, errorStatement } from "./db.js";
 import { escapeHtml as escHtml } from "./digest.js";
 import { keepLines } from "./i18n.js";
 
@@ -36,14 +36,17 @@ export async function sendFeedback(db, tgUser, body, now, io, ownerId) {
     { sql: "SELECT first_name FROM users WHERE id = ?1", params: [tgUser.id] }]);
   if (Number(count?.n ?? 0) >= FEEDBACK.per_day) throw new SettingsError("feedback_limit", { max: FEEDBACK.per_day });
   let forwarded = 0;
+  const writes = [];
   try {
     if (ownerId) {
       await io.send(Number(ownerId), ownerMessage(user, tgUser, text));
       forwarded = 1;
     }
-  } catch { /* stored anyway; Admin shows it as not forwarded */ }
+  } catch (e) {   // stored anyway; Admin shows it as not forwarded. Step 22 (M5): and why, in Errors
+    writes.push(errorStatement(`feedback from user ${tgUser.id} not forwarded: ${e.message}`, now, "feedback"));
+  }
   await db.batch([{ sql: "INSERT INTO feedback (user_id, at, text, forwarded) VALUES (?1, ?2, ?3, ?4)",
-    params: [tgUser.id, now, text, forwarded] }]);
+    params: [tgUser.id, now, text, forwarded] }, ...writes]);
   return { ok: true };
 }
 

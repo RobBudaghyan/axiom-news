@@ -9,11 +9,20 @@ export class TelegramError extends Error {
   }
 }
 
+// Step 22 (H4): a Telegram call that hangs is given up after this long (a fetch with no timeout
+// could stall the cron's send loop until the Worker is cut off). Waiting costs no CPU.
+export const TG_TIMEOUT_MS = 8000;
+
+// A failure worth trying again later: Telegram busy (429), its servers (5xx), or no answer at all
+// (a network error or the timeout, which carry no HTTP status). A 403 or another 4xx is final.
+export const temporaryFailure = (e) => !e?.status || e.status === 429 || e.status >= 500;
+
 export async function tgCall(token, method, body) {
   const resp = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
+    signal: AbortSignal.timeout(TG_TIMEOUT_MS),
   });
   let data = {};
   try { data = await resp.json(); } catch { /* empty body */ }

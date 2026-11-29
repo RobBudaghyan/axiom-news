@@ -81,7 +81,7 @@ class Settings:
     # pass1_budget_s (the rest waits for the next run, so the editor and translations still get time).
     run_budget_s: float = 840
     pass1_budget_s: float = 480
-    emergency_max_chunks: int = 2        # editor answers on the paid key per run (Step 21: never pass 1)
+    emergency_max_chunks: int = 2        # editor calls on the paid key per run (Step 21: never pass 1; Step 22: enforced)
     retention_days: int = 7              # items, stories, sent
     log_retention_days: int = 30         # job_runs, ai_calls, errors
     fetch_workers: int = 16

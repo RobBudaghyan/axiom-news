@@ -400,7 +400,8 @@ class Job:
                         tags.update(json.loads(r["topics"] or "[]"))
                     except (TypeError, ValueError):
                         pass
-            except Exception:
+            except Exception as exc:   # Step 22 (M5): the fallback is logged, not silent
+                self.log(f"followed topics not read ({type(exc).__name__}: {exc}); all main topics count as followed")
                 tags.update(self.main_order)
             self.followed = tags
         return self.followed
@@ -436,6 +437,11 @@ class Job:
 
     def _log_call(self, p, ok, n_items, res: ai.CallResult | None, error: str | None,
                   kind: str = "batch") -> None:
+        for model, exc in getattr(p, "last_attempts", None) or []:   # Step 22 (M6): each Groq request
+            self.calls_log.append((int(self.clock()), p.name, model, 0, n_items, None, None, None,
+                                   str(exc)[:500], kind, exc.status))
+        if hasattr(p, "last_attempts"):
+            p.last_attempts = []             # logged once, even if the caller logs again
         m = HTTP_CODE.search(error or "")   # Step 13: the guard counts 429s by this code
         self.calls_log.append((int(self.clock()), p.name, p.model, 1 if ok else 0, n_items,
                                res.input_tokens if res else None, res.output_tokens if res else None,
@@ -999,6 +1005,9 @@ def main(argv: list[str] | None = None) -> int:
     try:
         Job(db, plans, settings=settings, debug_dir=load_env().get("AXIOM_DEBUG_DIR")).run()
     except Exception:
+        # Step 22 (M4): Job.run logs its own errors, but one in the constructor (topics, sources, the
+        # prompt) or in the first job_runs insert ended the run with no message at all
+        print(traceback.format_exc(), file=sys.stderr)
         return 1
     return 0
 

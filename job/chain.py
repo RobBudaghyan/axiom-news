@@ -33,6 +33,9 @@ class GroqPool:
         self.current = members[0]
         self.busy_until: dict[str, float] = {}
         self.events: list[tuple[str, str]] = []   # Step 20: (model, why it was skipped); see summary()
+        # Step 22 (M6): the failed requests of the last generate() that the pool moved past, as
+        # (model, error); the caller logs one ai_calls row for each, then its own row for the answer
+        self.last_attempts: list[tuple[str, "AIError"]] = []
         self.max_output_tokens = members[0].max_output_tokens   # the reply room reserved per call
 
     @property
@@ -74,6 +77,7 @@ class GroqPool:
     def generate(self, prompt: str, schema: dict | None) -> CallResult:
         # The pacing lives here, for every caller: pick a model with room for the prompt and the reply
         self.wait_for_tokens(estimate_tokens(prompt) + self.max_output_tokens)
+        self.last_attempts = []
         last: AIError | None = None
         tried_bad: set[str] = set()     # models that gave a bad answer (or a 5xx) to THIS prompt
         for n in range(self.ROUNDS):
@@ -89,6 +93,7 @@ class GroqPool:
                     return m.generate(prompt, schema)
                 except AIError as exc:
                     last = exc
+                    self.last_attempts.append((m.model, exc))
                     text = str(exc).lower()
                     if exc.kind == "rate_limit":
                         ra = exc.retry_after if exc.retry_after is not None else 60
@@ -109,6 +114,7 @@ class GroqPool:
                         tried_bad.add(m.model)
                         self.events.append((m.model, exc.kind))
                         continue
+                    self.last_attempts.pop()   # this one is the error the caller logs
                     raise
             # Step 20 (seen live): models that are only briefly busy (a per-minute 429 "try again in 1 to 15 s")
             # are not an outage: wait for the first one to be free and go round again
@@ -119,6 +125,8 @@ class GroqPool:
             if wait > 65:
                 break
             self.sleep(wait)
+        if last is not None and self.last_attempts and self.last_attempts[-1][1] is last:
+            self.last_attempts.pop()       # the caller logs the error it gets
         raise last or AIError(self.name, "every Groq model is out for this run", kind="rate_limit")
 
 
@@ -162,19 +170,20 @@ class SpendGuard:
     An unreadable ledger counts as 'cap reached' (fail closed)."""
 
     def __init__(self, cfg: dict, day: float = 0.0, month: float = 0.0, total: float = 0.0,
-                 now: Callable[[], float] = time.time, readable: bool = True):
+                 now: Callable[[], float] = time.time, readable: bool = True, why_unreadable: str = ""):
         self.cfg = cfg
         self.day, self.month, self.total = day, month, total
         self.now = now
         self.readable = readable
+        self.why_unreadable = why_unreadable
 
     @classmethod
     def load(cls, db, cfg: dict, now: int, clock: Callable[[], float] = time.time) -> "SpendGuard":
         try:
             r = db.query(SPEND_SQL, [utc_day_start(now), utc_month_start(now)])[0]
             return cls(cfg, float(r["day"] or 0), float(r["month"] or 0), float(r["total"] or 0), now=clock)
-        except Exception:
-            return cls(cfg, readable=False, now=clock)
+        except Exception as exc:   # Step 22 (M5): fail closed, but say why (it shows in the run's errors)
+            return cls(cfg, readable=False, now=clock, why_unreadable=f"{type(exc).__name__}: {exc}"[:200])
 
     def why_not(self, worst: float, day_cap: float | None = None) -> str | None:
         """day_cap (Step 21): a lower daily cap for one kind of work (the editor), so the rest of the
@@ -182,7 +191,7 @@ class SpendGuard:
         c = self.cfg
         today = time.strftime("%Y-%m-%d", time.gmtime(self.now()))
         if not self.readable:
-            return "the spend ledger could not be read"
+            return "the spend ledger could not be read" + (f" ({self.why_unreadable})" if self.why_unreadable else "")
         if c.get("credits_expire") and today >= c["credits_expire"]:
             return f"the credits expired on {c['credits_expire']}"
         if self.day + worst > float(c.get("daily_cap_usd", 0)):

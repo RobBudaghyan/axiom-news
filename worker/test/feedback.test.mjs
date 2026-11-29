@@ -77,6 +77,10 @@ describe("Step 15: Send feedback", () => {
     const r = await api(binding, "/api/feedback", FRIEND, { text: "hello" });
     assert.equal(r.status, 200);
     assert.deepEqual(rows(sqlite), [{ user_id: FRIEND, text: "hello", forwarded: 0 }]);
+    // Step 22 (M5): why it was not forwarded is in Errors, not swallowed
+    const err = sqlite.prepare("SELECT component, message FROM errors").get();
+    assert.equal(err.component, "feedback");
+    assert.match(err.message, /not forwarded: Telegram sendMessage HTTP 500: down/);
   });
 
   test("Admin shows the latest feedback to the owner only", async () => {

@@ -602,10 +602,15 @@ def backfill_keywords(db, plans, *, limit: int = 5, on_call: Callable | None = N
             res = None
             try:
                 res = p.generate(prompt, KEYWORDS_SCHEMA)
-                kw = clean_keywords((json.loads(ai.strip_fence(res.text)) or {}).get("keywords"), names)
+                data = json.loads(ai.strip_fence(res.text))
+                if not isinstance(data, dict) or not isinstance(data.get("keywords"), dict):
+                    raise ValueError("the answer has no keywords object")
+                kw = clean_keywords(data["keywords"], names)
                 if len(kw["en"]) < 2:
                     raise ValueError("no usable keywords")
-            except Exception as exc:
+            # Step 22 (M5): only a failed call or a bad answer moves on to the next provider; a bug in
+            # our own code raises (it used to cost one AI call per provider per topic, every run)
+            except (ai.AIError, ValueError) as exc:
                 on_call(p, False, 1, res, f"{p.name}: keywords: {type(exc).__name__}: {exc}"[:300], kind="topic_keywords")
                 continue
             on_call(p, True, 1, res, None, kind="topic_keywords")

@@ -23,7 +23,7 @@ import { verifyInitData } from "./auth.js";
 import { CONFIG, hhmm, localParts, nextSlot } from "./digest.js";
 import { SettingsError, TZ_AUTO, TZ_DEFAULT, nextDigestAfterChange, publicUser, validZone, validatePatch } from "./settings.js";
 import { adminStatements, adminSummary, shapeAdmin } from "./admin.js";
-import { TOPICS_SQL, errorStatement } from "./db.js";
+import { TOPICS_SQL, errorStatement, parseJson } from "./db.js";
 import { LANGS, chooseLang, effectiveLang, t, topicLabel } from "./i18n.js";
 import { setChatLanguage } from "./bot.js";
 import { TIP_AMOUNTS, allowedAmount, invoiceFields, refundTip, tipsStatements, shapeTips } from "./tips.js";
@@ -203,7 +203,7 @@ async function adminTopic(db, body, now) {
   const [[topic]] = await db.batch([{ sql: "SELECT id, tag, names, aliases FROM custom_topics WHERE id = ?1", params: [id] }]);
   if (!topic) return json(404, { ok: false, message: "That topic is already gone." });
   await db.batch(adminTopicStatements(topic, action, now));
-  const name = JSON.parse(topic.names || "{}").en || topic.tag;
+  const name = parseJson(topic.names, {}).en || topic.tag;
   if (action === "keywords") return json(200, { ok: true, message: `Keywords for "${name}" are refreshed by the next hourly run.` });
   return json(200, { ok: true, message: action === "block" ? `Blocked "${name}": deleted, and it cannot be created again.`
     : `Deleted "${name}". Its followers no longer have it.` });

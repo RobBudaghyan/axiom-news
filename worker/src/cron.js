@@ -77,25 +77,30 @@ export async function sendDigest(io, chatId, plan) {
 // hourly cron)}.
 export async function runTick(db, io, now, opts = {}, cfg = CONFIG) {
   const digests = opts.digests !== false;
+  // Step 22: the job's health is read and alerted on by ONE cron only (the hourly one, src/index.js);
+  // when both crons fired at :07 and both checked, one problem could alert the owner twice.
+  const health = opts.health !== false;
   // Step 13: the AI budget guard is checked on the hourly tick (once an hour is enough for one alert a day)
   const guard = !!opts.guard;
   const watch = guard || !!opts.stats;   // Step 19: the hourly watch reads (alerts, daily stats)
-  const reads = [
-    ...HEALTH_STATEMENTS,
-    ...(digests ? [{ sql: DUE_SQL, params: [now, cfg.max_users_per_tick] }, { sql: TOPICS_SQL, params: [] },
-                   { sql: DUE_CUSTOM_SQL, params: [now, cfg.max_users_per_tick] },
-                   reminderStatement(now), activeStatement()] : []),   // Step 15: one reminder, announcements
-    ...(guard ? [countStatement(now),
-                 { sql: "SELECT key, value FROM meta WHERE key IN ('ai_guard', 'ai_guard_alert_day')", params: [] },
-                 ...spendAlertStatements(now)] : []),   // Step 20: the emergency key's spend today
-    ...(watch ? WATCH_STATEMENTS(now) : []),
+  const parts = [
+    ["health", health ? HEALTH_STATEMENTS : []],
+    ["digests", digests ? [{ sql: DUE_SQL, params: [now, cfg.max_users_per_tick] }, { sql: TOPICS_SQL, params: [] },
+                           { sql: DUE_CUSTOM_SQL, params: [now, cfg.max_users_per_tick] },
+                           reminderStatement(now), activeStatement()] : []],   // Step 15: one reminder, announcements
+    ["guard", guard ? [countStatement(now),
+                       { sql: "SELECT key, value FROM meta WHERE key IN ('ai_guard', 'ai_guard_alert_day')", params: [] },
+                       ...spendAlertStatements(now)] : []],   // Step 20: the emergency key's spend today
+    ["watch", watch ? WATCH_STATEMENTS(now) : []],
   ];
-  const got = await db.batch(reads);
-  const [runs, lastOk, meta] = got;
-  const [due = [], topics = [], custom = [], reminders = [], announcing = []] = digests ? got.slice(3, 8) : [];
-  const after = digests ? 8 : 3;
-  const [guardCounts, guardMeta, spendRows, spendMeta] = guard ? got.slice(after, after + 4) : [];
-  const watchGot = watch ? got.slice(after + (guard ? 4 : 0), after + (guard ? 4 : 0) + 2) : null;
+  const got = await db.batch(parts.flatMap(([, stmts]) => stmts));
+  const part = {};
+  let at = 0;
+  for (const [name, stmts] of parts) { part[name] = got.slice(at, at + stmts.length); at += stmts.length; }
+  const [runs, lastOk, meta] = part.health;
+  const [due = [], topics = [], custom = [], reminders = [], announcing = []] = part.digests;
+  const [guardCounts, guardMeta, spendRows, spendMeta] = part.guard;
+  const watchGot = watch ? part.watch : null;
   const writes = [];
   const out = { due: due.length, sent: 0, quiet: 0, blocked: 0, failed: 0, stories: 0, cut: 0, late: 0, alert: false };
 
@@ -110,8 +115,11 @@ export async function runTick(db, io, now, opts = {}, cfg = CONFIG) {
     try { out.announcement = await runAnnouncementBatch(db, io, announcing, now); }
     catch (e) { writes.push(errorStatement(`announcement: ${e.message}`, now)); }
   }
-  await ownerAlerts(io, { runs, lastOk, meta, watchGot: guard ? watchGot : null, alertMeta: watchGot?.[0] ?? meta },
-                    now, opts, cfg, out, writes);
+  for (const p of opts.extraProblems ?? []) writes.push(errorStatement(p, now));
+  if (health) {
+    await ownerAlerts(io, { runs, lastOk, meta, watchGot: guard ? watchGot : null, alertMeta: watchGot?.[0] ?? meta },
+                      now, opts, cfg, out, writes);
+  }
   await dailyStats(db, watchGot, now, out, writes);
   if (guard) {
     await alertOnce(io, guardAlert(guardCounts, guardMeta, now), "AI budget alert", "guard_alert", now, out, writes);
@@ -191,12 +199,10 @@ async function sendDue(db, io, due, topics, custom, now, cfg, out, writes) {
 }
 
 // The job's health, and (Step 19) every alert kind at most once a UTC day, each with a "What to do"
-// line (watch.js). Step 16: staging (opts.health false) never alerts the owner.
+// line (watch.js). Not called with opts.health false: staging (Step 16) and the minute cron (Step 22).
 async function ownerAlerts(io, { runs, lastOk, meta, watchGot, alertMeta }, now, opts, cfg, out, writes) {
   const health = assessHealth({ runs, lastOk, meta, extra: opts.extraProblems ?? [] }, now, cfg.default_timezone);
   out.problems = health.problems;
-  for (const p of opts.extraProblems ?? []) writes.push(errorStatement(p, now));
-  if (opts.health === false) return;
   writes.push(...health.writes);
   const candidates = [...health.candidates, ...(watchGot ? watchCandidates(watchGot, now) : [])];
   const { due, record } = dueAlerts(candidates, alertMeta, now);

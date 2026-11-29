@@ -623,6 +623,7 @@ class Editor:
         self.on_call = on_call or (lambda *a: None)
         self.log = log
         self.debug_dir = Path(debug_dir) if debug_dir else None
+        self.asked: dict[int, int] = {}
         # Step 13: a custom topic carries its own candidate floor (like Armenia's 3)
         self.floors = {**(self.s.editor_topic_floor or {}),
                        **{t["tag"]: t["floor"] for t in topics if t.get("floor") is not None}}
@@ -682,6 +683,9 @@ class Editor:
         if skip:
             pool = [s for s in pool if s["id"] not in skip or s.get("edited_at") is not None]
         for plan in self.plans:
+            # Step 22 (M1): a plan answers at most max_chunks editor calls a run (the paid key: 2)
+            if self.asked.get(id(plan), 0) >= plan.max_chunks:
+                continue
             small = plan.small
             paid = plan.paid   # Step 20: the answer must fit the paid key's 12k output limit
             new, compare = choose(
@@ -698,6 +702,7 @@ class Editor:
             prompt = render_prompt(
                 self.prompt.template, today=self._today(now), topics=self.topics, facts=self.facts,
                 facts_checked=self.facts_checked, new=new, compare=compare, items=items)
+            self.asked[id(plan)] = self.asked.get(id(plan), 0) + 1
             got = self._ask(plan, prompt, by_id, items, out)
             if got is None:
                 continue
@@ -725,6 +730,7 @@ class Editor:
         out = EditorResult()
         rounds = max(1, self.s.editor_max_calls)
         skip: set[int] = set()
+        self.asked: dict[int, int] = {}   # plan -> editor calls asked of it this run (its max_chunks)
         for _ in range(rounds):
             status, small = self._round(now, self.pool(now, min_importance, hours), out, skip)
             if status == "skipped":

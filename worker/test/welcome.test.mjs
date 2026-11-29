@@ -381,6 +381,31 @@ describe("Step 15: announcements", () => {
     assert.deepEqual(got, [OWNER]);
   });
 
+  test("Step 22 (H3): a temporary Telegram failure (429, 5xx, no answer) is tried again next tick; a 400 is final", async () => {
+    const { db, sqlite } = fakeD1();
+    addUser(sqlite, { id: 1001, lang: "en" });
+    addUser(sqlite, { id: 1002, lang: "en" });
+    addUser(sqlite, { id: 1003, lang: "en" });
+    sqlite.prepare("INSERT INTO announcements (id, created_at, status, audience, texts) VALUES (1, 1, 'sending', 'all', ?)").run(JSON.stringify({ en: "Hi" }));
+    const fail = { 1001: Object.assign(new Error("Too Many Requests"), { status: 429 }),
+      1002: Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" }),
+      1003: Object.assign(new Error("Bad Request: chat not found"), { status: 400 }) };
+    const got = [];
+    let first = true;
+    const io = { send: async (id) => { if (first && fail[id]) throw fail[id]; if (id === 1003) throw fail[id]; got.push(id); } };
+    let [act] = await db.batch([activeStatement()]);
+    const one = await runAnnouncementBatch(db, io, act, nowS());
+    assert.deepEqual([one.sent, one.failed, one.retry], [0, 3, 2]);
+    first = false;
+    [act] = await db.batch([activeStatement()]);
+    const two = await runAnnouncementBatch(db, io, act, nowS());
+    assert.deepEqual(got.sort(), [1001, 1002], "the two temporary failures got it on the next tick");
+    assert.equal(two.sent, 2);
+    assert.equal(sqlite.prepare("SELECT ok FROM announcement_sends WHERE user_id = 1003").get().ok, 0, "a 400 is not retried");
+    [act] = await db.batch([activeStatement()]);
+    assert.equal((await runAnnouncementBatch(db, io, act, nowS())).done, true);
+  });
+
   test("one language only: only those readers; a 403 marks the user blocked; the cron runs it", async () => {
     const { db, sqlite } = fakeD1();
     addUser(sqlite, { id: OWNER, lang: "en" });

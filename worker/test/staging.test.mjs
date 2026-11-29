@@ -75,12 +75,27 @@ describe("Step 16: production and staging switches", () => {
     assert.equal(tgSends().length, 1, "no AI-guard or dispatch alert either");
   });
 
-  test("the same missing job run DOES alert the owner on production", async () => {
+  test("the same missing job run DOES alert the owner on production (on the hourly cron)", async () => {
     const { binding, now } = dueSetup();
-    fetchMock = mockFetch((url) => (url.includes("api.telegram.org") ? { status: 200, body: { ok: true, result: { message_id: 1 } } } : undefined));
-    await worker.scheduled({ cron: "*/5 * * * *", scheduledTime: now * 1000 }, base(binding, PROD));
+    fetchMock = mockFetch((url) => (url.includes("api.telegram.org") ? { status: 200, body: { ok: true, result: { message_id: 1 } } }
+      : url.includes("api.github.com") ? { status: 204 } : undefined));
+    await worker.scheduled({ cron: HOURLY_CRON, scheduledTime: now * 1000 }, base(binding, PROD));
     const alerts = fetchMock.calls.filter((c) => /sendMessage$/.test(c.url) && c.body.chat_id === OWNER && /^Axiom News alert/.test(c.body.text));
     assert.equal(alerts.length, 1);
+  });
+
+  test("Step 22 (H1): at :07 both crons run, and one problem alerts the owner once, not twice", async () => {
+    const { binding, now } = dueSetup();   // no job run at all: "no successful run" is due
+    fetchMock = mockFetch((url) => (url.includes("api.telegram.org") ? { status: 200, body: { ok: true, result: { message_id: 1 } } }
+      : url.includes("api.github.com") ? { status: 204 } : undefined));
+    const alerts = () => fetchMock.calls.filter((c) => /sendMessage$/.test(c.url) && c.body.chat_id === OWNER && /^Axiom News alert/.test(c.body.text));
+    await worker.scheduled({ cron: "* * * * *", scheduledTime: now * 1000 }, base(binding, PROD));
+    assert.equal(alerts().length, 0, "the minute cron never checks the job's health");
+    await Promise.all([
+      worker.scheduled({ cron: "* * * * *", scheduledTime: now * 1000 }, base(binding, PROD)),
+      worker.scheduled({ cron: HOURLY_CRON, scheduledTime: now * 1000 }, base(binding, PROD)),
+    ]);
+    assert.equal(alerts().length, 1, "only the hourly cron alerts");
   });
 
   test("SEND_STUB on (load test): a fake reader's digest is recorded but Telegram is never called; a real reader is still sent for real", async () => {

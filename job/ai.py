@@ -60,6 +60,19 @@ def _error_detail(resp: requests.Response) -> str:
     return msg + (f" [quota: {', '.join(quotas)}]" if quotas else "")
 
 
+def _answer_body(provider: str, resp: requests.Response) -> dict:
+    """The JSON body of a 200 answer. Step 22 (H5): a body that is not a JSON object (a proxy's HTML
+    page, a cut-off answer) is a bad answer (kind 'invalid': one retry, then the next provider),
+    never an exception that ends the run."""
+    try:
+        data = resp.json()
+    except ValueError:
+        raise AIError(provider, f"HTTP 200 with a body that is not JSON: {resp.text[:120]!r}", kind="invalid") from None
+    if not isinstance(data, dict):
+        raise AIError(provider, "HTTP 200 with a JSON body that is not an object", kind="invalid")
+    return data
+
+
 def _retry_delay(resp: requests.Response) -> float | None:
     if resp.headers.get("retry-after"):
         try:
@@ -197,7 +210,7 @@ class GeminiProvider:
                 self.dead = f"HTTP {resp.status_code}"   # no such model, or no free quota left today
             raise AIError(self.name, f"HTTP {resp.status_code}: {detail}", kind=kind,
                           status=resp.status_code, retry_after=_retry_delay(resp))
-        data = resp.json()
+        data = _answer_body(self.name, resp)
         usage = data.get("usageMetadata") or {}
         in_tok = usage.get("promptTokenCount")
         out_tok = (usage.get("candidatesTokenCount") or 0) + (usage.get("thoughtsTokenCount") or 0)
@@ -288,7 +301,7 @@ class GroqProvider:
                 kind = "invalid"   # Step 20: the model's answer broke the schema: a bad answer, not an outage
             raise AIError(self.name, f"HTTP {resp.status_code}: {detail}", kind=kind,
                           status=resp.status_code, retry_after=_retry_delay(resp))
-        data = resp.json()
+        data = _answer_body(self.name, resp)
         usage = data.get("usage") or {}
         choice = (data.get("choices") or [{}])[0]
         finish = choice.get("finish_reason")
