@@ -56,7 +56,7 @@ def load_env(path: Path = ROOT / ".env") -> dict[str, str]:
 
 @dataclass
 class Settings:
-    """Tuning knobs. Defaults are the values measured/decided in Steps 1-2."""
+    """Tuning knobs. Each default says the step that measured or decided it."""
     max_items_per_feed: int = 8          # newest unseen items taken per feed per run
     snippet_chars: int = 200             # description characters sent to the AI
     first_run_lookback_h: float = 3      # no earlier run: take items from the last 3 h
@@ -81,9 +81,7 @@ class Settings:
     # pass1_budget_s (the rest waits for the next run, so the editor and translations still get time).
     run_budget_s: float = 840
     pass1_budget_s: float = 480
-    emergency_max_chunks: int = 2        # calls of the paid key's plan per run (Step 21: editor and keywords only, never pass 1)
-    emergency_chunk_tokens: int = 14000  # ~100 items: the answer must fit the paid key's 12k output limit
-                                         # (staging: 195 items ran past it and were cut off)
+    emergency_max_chunks: int = 2        # editor calls on the paid key per run (Step 21: never pass 1; Step 22: enforced)
     retention_days: int = 7              # items, stories, sent
     log_retention_days: int = 30         # job_runs, ai_calls, errors
     fetch_workers: int = 16
@@ -108,11 +106,14 @@ class Settings:
     editor_groq_per_topic: int = 1
     editor_groq_compare: int = 2
     editor_groq_items: int = 2
-    # Step 9 translation pass (job/translate.py): one call per reader language per run.
+    # Step 9 translation pass (job/translate.py): one batch per provider per reader language per run.
     translate_batch: int = 80            # stories per Gemini call (a normal hour has 2-6; a catch-up about 70)
-    translate_groq_batch: int = 12       # Groq's 8k tokens/minute fits far fewer
-    translate_groq_max_chunks: int = 3
-    translate_paid_batch: int = 12       # Step 20: stories per call on the paid key (its 12k answer limit; Armenian is long)
+    translate_paid_batch: int = 12       # Step 20: stories per call on the paid key (its 12k answer limit)
+
+
+def load_digest_config() -> dict:
+    """config/digest.json: the digest rules shared with the Worker (bars, caps, topic order)."""
+    return json.loads((ROOT / "config" / "digest.json").read_text(encoding="utf-8"))
 
 
 def load_topics() -> list[dict]:

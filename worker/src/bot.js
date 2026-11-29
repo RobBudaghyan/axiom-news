@@ -8,7 +8,7 @@
 import { CONFIG, describeSlot, nextSlot, parseList } from "./digest.js";
 import { chooseLang, commandList, effectiveLang, listJoin, t, topicLabel, zoneName } from "./i18n.js";
 import { settingsButton } from "./telegram.js";
-import { errorStatement } from "./db.js";
+import { TOPICS_SQL, blockUser, errorStatement } from "./db.js";
 import { needsSetup, setupButton } from "./onboard.js";
 import { TIP_AMOUNTS, amountOf, allowedAmount, answerPreCheckout, invoiceFields, recordPayment } from "./tips.js";
 
@@ -22,10 +22,11 @@ function topicNames(tags, topics, lang) {
 
 const zoneText = (lang, tz) => t(lang, "bot.zone", { zone: zoneName(lang, tz) });
 
-export function welcomeText(user, topics, now, isNew, lang = effectiveLang(user)) {
+// /start from a known reader (a new one gets the welcome video, src/onboard.js).
+export function welcomeText(user, topics, now, lang = effectiveLang(user)) {
   const tz = user.timezone;
   const name = user.first_name || t(lang, "bot.friend");
-  const hello = t(lang, isNew ? "bot.welcome_new" : "bot.welcome_back", { name });
+  const hello = t(lang, "bot.welcome_back", { name });
   return `${hello}\n\n` +
     `${t(lang, "bot.welcome_times", { times: listJoin(lang, parseList(user.digest_times)), zone: zoneText(lang, tz) })}\n` +
     `${t(lang, "bot.welcome_topics", { topics: topicNames(parseList(user.topics), topics, lang) })}\n` +
@@ -94,6 +95,11 @@ const userLang = async (db, id, code) => {
   return effectiveLang(rows[0] ?? { lang: chooseLang(code) });
 };
 
+// "/name", "/name@bot", or either followed by more text.
+const COMMAND = Object.fromEntries(["start", "settings", "help", "support", "terms"]
+  .map((n) => [n, new RegExp(`^/${n}(@\\w+)?(\\s|$)`)]));   // built once, at load
+const isCommand = (text, name) => COMMAND[name].test(text);
+
 // ctx: {db, now, reply(chatId, text, extra), tg(method, body)?, cfg, appUrl, ownerId}
 export async function handleUpdate(update, ctx) {
   // Step 10: Telegram cancels a payment that is not confirmed within 10 seconds, so this is
@@ -111,7 +117,7 @@ export async function handleUpdate(update, ctx) {
     const m = update.my_chat_member;
     if (m.chat?.type !== "private" || !m.from?.id) return { handled: false };
     if (m.new_chat_member?.status === "kicked") {
-      await ctx.db.batch([{ sql: "UPDATE users SET blocked = 1 WHERE id = ?1", params: [m.from.id] }]);
+      await ctx.db.batch([blockUser(m.from.id)]);
       return { handled: true, command: "blocked" };
     }
     return { handled: true, command: "chat_member" };
@@ -134,67 +140,27 @@ export async function handleUpdate(update, ctx) {
   }
   const [rows, topics] = await db.batch([
     { sql: "SELECT * FROM users WHERE id = ?1", params: [id] },
-    { sql: "SELECT tag, label_en, emoji, sort, is_default FROM topics ORDER BY sort", params: [] },
+    { sql: TOPICS_SQL, params: [] },
   ]);
   let user = rows[0];
 
-  if (/^\/start(@\w+)?(\s|$)/.test(text)) {
-    const isNew = !user;
-    const firstName = (msg.from.first_name ?? "").slice(0, 64);
-    const language = (msg.from.language_code ?? "en").slice(0, 8);
-    if (isNew) {
-      const defaults = topics.filter((x) => x.is_default).map((x) => x.tag);
-      user = {
-        id, first_name: firstName, language, lang: chooseLang(language), timezone: cfg.default_timezone,
-        digest_times: JSON.stringify(cfg.default_times),
-        topics: JSON.stringify(defaults), paused: 0, created_at: now,
-      };
-      user.next_digest_at = nextSlot(now, user.timezone, cfg.default_times);
-      await db.batch([{
-        sql: "INSERT INTO users (id, first_name, language, lang, timezone, digest_times, topics, " +
-             "created_at, next_digest_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) ON CONFLICT(id) DO NOTHING",
-        params: [id, firstName, language, user.lang, user.timezone, user.digest_times, user.topics, now,
-                 user.next_digest_at],
-      }]);
-    } else {
-      // `language` (Telegram's) is refreshed; `lang` (the user's choice) is left alone.
-      user = { ...user, first_name: firstName || user.first_name, language, paused: 0, blocked: 0 };
-      user.next_digest_at = nextSlot(now, user.timezone, parseList(user.digest_times, cfg.default_times));
-      await db.batch([{
-        sql: "UPDATE users SET first_name = ?1, language = ?2, paused = 0, blocked = 0, next_digest_at = ?3 WHERE id = ?4",
-        params: [user.first_name, language, user.next_digest_at, id],
-      }]);
-    }
-    const lang = effectiveLang(user);
-    // Step 15: a new user (or one who has not finished the setup yet) gets a short welcome and the
-    // "Set up" button; a returning or imported user gets the usual "welcome back" with settings.
-    if (isNew || needsSetup(user)) {
-      await sendWelcome(ctx, id, user, lang);
-    } else {
-      await ctx.reply(id, welcomeText(user, topics, now, false, lang), button(ctx, lang));
-    }
-    if (isNew && lang !== "en") {
-      const problems = await setChatLanguage(ctx.tg, id, lang, ctx.appUrl);
-      if (problems.length) await db.batch(problems.map((p) => errorStatement(p, now)));
-    }
-    return { handled: true, command: "start", isNew, lang };
-  }
+  if (isCommand(text, "start")) return handleStart(msg, ctx, user, topics, cfg);
 
   const lang = effectiveLang(user ?? { lang: chooseLang(msg.from.language_code) });
-  if (/^\/settings(@\w+)?(\s|$)/.test(text)) {
+  if (isCommand(text, "settings")) {
     await ctx.reply(id, settingsText(lang), button(ctx, lang));
     return { handled: true, command: "settings", lang };
   }
   // Step 15: help lives in Settings (Help and Send feedback); /help only points there.
-  if (/^\/help(@\w+)?(\s|$)/.test(text)) {
+  if (isCommand(text, "help")) {
     await ctx.reply(id, t(lang, "bot.help_cmd"), button(ctx, lang));
     return { handled: true, command: "help", lang };
   }
-  if (/^\/support(@\w+)?(\s|$)/.test(text)) {
+  if (isCommand(text, "support")) {
     await ctx.reply(id, t(lang, "bot.support"), supportKeyboard(lang));
     return { handled: true, command: "support", lang };
   }
-  if (/^\/terms(@\w+)?(\s|$)/.test(text)) {
+  if (isCommand(text, "terms")) {
     await ctx.reply(id, t(lang, "bot.terms"));
     return { handled: true, command: "terms", lang };
   }
@@ -217,6 +183,52 @@ Their tips are in Admin, under Tips.`);
 
   await ctx.reply(id, helpText(user, now, lang));
   return { handled: true, command: "help", lang };
+}
+
+// /start: a new reader is created (the six default topics, the default times) and gets the welcome;
+// a returning one is unblocked, gets the next slot and "welcome back".
+async function handleStart(msg, ctx, user, topics, cfg) {
+  const { db, now } = ctx;
+  const id = msg.from.id;
+  const isNew = !user;
+  const firstName = (msg.from.first_name ?? "").slice(0, 64);
+  const language = (msg.from.language_code ?? "en").slice(0, 8);
+  if (isNew) {
+    const defaults = topics.filter((x) => x.is_default).map((x) => x.tag);
+    user = {
+      id, first_name: firstName, language, lang: chooseLang(language), timezone: cfg.default_timezone,
+      digest_times: JSON.stringify(cfg.default_times),
+      topics: JSON.stringify(defaults), created_at: now,
+    };
+    user.next_digest_at = nextSlot(now, user.timezone, cfg.default_times);
+    await db.batch([{
+      sql: "INSERT INTO users (id, first_name, language, lang, timezone, digest_times, topics, " +
+           "created_at, next_digest_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) ON CONFLICT(id) DO NOTHING",
+      params: [id, firstName, language, user.lang, user.timezone, user.digest_times, user.topics, now,
+               user.next_digest_at],
+    }]);
+  } else {
+    // `language` (Telegram's) is refreshed; `lang` (the user's choice) is left alone.
+    user = { ...user, first_name: firstName || user.first_name, language, blocked: 0 };
+    user.next_digest_at = nextSlot(now, user.timezone, parseList(user.digest_times, cfg.default_times));
+    await db.batch([{
+      sql: "UPDATE users SET first_name = ?1, language = ?2, blocked = 0, next_digest_at = ?3 WHERE id = ?4",
+      params: [user.first_name, language, user.next_digest_at, id],
+    }]);
+  }
+  const lang = effectiveLang(user);
+  // Step 15: a new user (or one who has not finished the setup yet) gets a short welcome and the
+  // "Set up" button; a returning or imported user gets the usual "welcome back" with settings.
+  if (isNew || needsSetup(user)) {
+    await sendWelcome(ctx, id, user, lang);
+  } else {
+    await ctx.reply(id, welcomeText(user, topics, now, lang), button(ctx, lang));
+  }
+  if (isNew && lang !== "en") {
+    const problems = await setChatLanguage(ctx.tg, id, lang, ctx.appUrl);
+    if (problems.length) await db.batch(problems.map((p) => errorStatement(p, now)));
+  }
+  return { handled: true, command: "start", isNew, lang };
 }
 
 // A tap on an amount under /support: an invoice in the chat (sendInvoice). Other buttons: ignored.

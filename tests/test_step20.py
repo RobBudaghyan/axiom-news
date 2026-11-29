@@ -143,7 +143,7 @@ GROQ_OK = {"choices": [{"finish_reason": "stop", "message": {"content": '{"stori
 
 class GroqRotation(unittest.TestCase):
     def member(self, model, responses):
-        return ai.GroqProvider("k", model, session=FakeSession(responses), wait_429=False, sleep=lambda s: None)
+        return ai.GroqProvider("k", model, session=FakeSession(responses), sleep=lambda s: None)
 
     def test_a_429_moves_on_to_the_next_model(self):
         a = self.member("a", [FakeResponse(429, {"error": {"message": "TPM"}}, {"retry-after": "7"})])
@@ -268,8 +268,9 @@ class Caps(unittest.TestCase):
         worst = p.worst_cost("x" * 4000)
         self.assertGreater(worst, 0.018)                   # 12,000 output tokens at $1.50 per million
         res = p.generate("x" * 4000, None)
-        self.assertAlmostEqual(res.extra["cost_usd"], (1000 * 0.25 + 500 * 1.50) / 1e6)
-        self.assertAlmostEqual((spend.day, p.last_cost), (res.extra["cost_usd"], res.extra["cost_usd"]))
+        self.assertIsNotNone(res)
+        cost = (1000 * 0.25 + 500 * 1.50) / 1e6
+        self.assertAlmostEqual((spend.day, p.last_cost), (cost, cost))
         near = self.guard(day=0.10 - worst / 2)
         p2 = chain.EmergencyProvider("k", "gemini-3.1-flash-lite", near, session=FakeSession([]))
         with self.assertRaises(ai.AIError) as cm:
@@ -304,7 +305,7 @@ class ChainInTheJob(unittest.TestCase):
         paid = FakePaid([])
         groq = FakeProvider("groq", [self.answer])
         job_with(self.db, [plan(FakeProvider("gemini", [DOWN])), plan(FakeProvider("gemini-b", [DOWN])),
-                           plan(groq, reply_tokens=0), plan(paid, paid=True)], self.clock).run()
+                           plan(groq), plan(paid, paid=True)], self.clock).run()
         run = self.db.query("SELECT status, provider FROM job_runs")[0]
         self.assertEqual((run["status"], run["provider"], paid.prompts), ("ok", "groq", []))
         self.assertEqual(self.db.query("SELECT * FROM ai_spend"), [])
@@ -350,12 +351,9 @@ class BuiltChain(unittest.TestCase):
             _, plans = run.build_from_env(env, Settings(), BUDGET)
         s = Settings()
         self.assertEqual([p.label for p in plans], ["gemini"] + ["gemini-fallback"] * 3 + ["groq", "emergency"])
-        self.assertEqual(plans[-1].budget_tokens, s.emergency_chunk_tokens)
         self.assertEqual(plans[-1].provider.day_cap, EM["editor_cap_usd"])          # Step 21: editor and keywords only
         self.assertTrue(all(p.provider.day_cap is None for p in plans.translate[2:]))   # translations: the full day
-        self.assertLess(s.emergency_chunk_tokens, s.gemini_max_input_tokens)
         self.assertEqual((plans[4].budget_tokens, plans[4].existing_max), (s.groq_chunk_tokens, s.groq_existing_max))
-        self.assertLessEqual(s.groq_chunk_tokens + s.groq_reply_tokens, 8000)
         self.assertLessEqual(s.editor_paid_new + s.editor_paid_compare, 25)   # fits the 12k answer limit
         self.assertEqual([p.provider.name for p in plans.translate], ["gemini", "gemini", "gemini_paid", "gemini_paid"])
         self.assertTrue(all(p.paid for p in plans.translate[2:]))

@@ -32,12 +32,22 @@ class GroqPool:
         self.clock = clock
         self.current = members[0]
         self.busy_until: dict[str, float] = {}
-        self.events: list[str] = []      # Step 20: why a model was skipped (the job logs a summary)
-        self.max_output_tokens = members[0].max_output_tokens
+        self.events: list[tuple[str, str]] = []   # Step 20: (model, why it was skipped); see summary()
+        # Step 22 (M6): the failed requests of the last generate() that the pool moved past, as
+        # (model, error); the caller logs one ai_calls row for each, then its own row for the answer
+        self.last_attempts: list[tuple[str, "AIError"]] = []
+        self.max_output_tokens = members[0].max_output_tokens   # the reply room reserved per call
 
     @property
     def model(self) -> str:
         return self.current.model
+
+    def summary(self) -> str:
+        """One run-log line: how often each model was busy, gave a bad answer or went out ('' if never)."""
+        counts: dict[str, int] = {}
+        for model, why in self.events:
+            counts[f"{model} {why}"] = counts.get(f"{model} {why}", 0) + 1
+        return ("groq pool: " + "; ".join(f"{k} x{n}" for k, n in counts.items()))[:611] if counts else ""
 
     def alive(self) -> list[GroqProvider]:
         return [m for m in self.members if not m.dead]
@@ -65,6 +75,9 @@ class GroqPool:
     ROUNDS = 4   # when every model is only briefly busy (a per-minute 429), wait and go round again
 
     def generate(self, prompt: str, schema: dict | None) -> CallResult:
+        # The pacing lives here, for every caller: pick a model with room for the prompt and the reply
+        self.wait_for_tokens(estimate_tokens(prompt) + self.max_output_tokens)
+        self.last_attempts = []
         last: AIError | None = None
         tried_bad: set[str] = set()     # models that gave a bad answer (or a 5xx) to THIS prompt
         for n in range(self.ROUNDS):
@@ -80,26 +93,28 @@ class GroqPool:
                     return m.generate(prompt, schema)
                 except AIError as exc:
                     last = exc
+                    self.last_attempts.append((m.model, exc))
                     text = str(exc).lower()
                     if exc.kind == "rate_limit":
                         ra = exc.retry_after if exc.retry_after is not None else 60
                         if ra > 120 or "per day" in text or "(rpd)" in text or "(tpd)" in text:
                             m.dead = "daily limit"
-                            self.events.append(f"{m.model}: out for the run (daily limit: {str(exc)[:120]})")
+                            self.events.append((m.model, f"out for the run (daily limit: {str(exc)[:120]})"))
                         else:
                             self.busy_until[m.model] = self.clock() + ra
-                            self.events.append(f"{m.model}: busy {ra:.0f} s")
+                            self.events.append((m.model, "busy"))
                         continue
                     if exc.kind == "http" and exc.status in (400, 404) and "model" in text:
                         m.dead = f"HTTP {exc.status}"
-                        self.events.append(f"{m.model}: out for the run (HTTP {exc.status})")
+                        self.events.append((m.model, f"out for the run (HTTP {exc.status})"))
                         continue
                     if exc.kind in ("network", "too_large", "invalid", "truncated") or (exc.kind == "http" and (exc.status or 0) >= 500):
                         # Step 20 (seen live): gpt-oss-20b broke the JSON on most calls and refused a request qwen
                         # accepted (413); another model may do it. If none does, the last error goes to the caller.
                         tried_bad.add(m.model)
-                        self.events.append(f"{m.model}: {exc.kind}, next model")
+                        self.events.append((m.model, exc.kind))
                         continue
+                    self.last_attempts.pop()   # this one is the error the caller logs
                     raise
             # Step 20 (seen live): models that are only briefly busy (a per-minute 429 "try again in 1 to 15 s")
             # are not an outage: wait for the first one to be free and go round again
@@ -110,6 +125,8 @@ class GroqPool:
             if wait > 65:
                 break
             self.sleep(wait)
+        if last is not None and self.last_attempts and self.last_attempts[-1][1] is last:
+            self.last_attempts.pop()       # the caller logs the error it gets
         raise last or AIError(self.name, "every Groq model is out for this run", kind="rate_limit")
 
 
@@ -153,22 +170,20 @@ class SpendGuard:
     An unreadable ledger counts as 'cap reached' (fail closed)."""
 
     def __init__(self, cfg: dict, day: float = 0.0, month: float = 0.0, total: float = 0.0,
-                 now: Callable[[], float] = time.time, readable: bool = True):
+                 now: Callable[[], float] = time.time, readable: bool = True, why_unreadable: str = ""):
         self.cfg = cfg
         self.day, self.month, self.total = day, month, total
         self.now = now
         self.readable = readable
-        self.spent_run = 0.0
-        self.calls_run = 0
-        self.refused: list[str] = []
+        self.why_unreadable = why_unreadable
 
     @classmethod
     def load(cls, db, cfg: dict, now: int, clock: Callable[[], float] = time.time) -> "SpendGuard":
         try:
             r = db.query(SPEND_SQL, [utc_day_start(now), utc_month_start(now)])[0]
             return cls(cfg, float(r["day"] or 0), float(r["month"] or 0), float(r["total"] or 0), now=clock)
-        except Exception:
-            return cls(cfg, readable=False, now=clock)
+        except Exception as exc:   # Step 22 (M5): fail closed, but say why (it shows in the run's errors)
+            return cls(cfg, readable=False, now=clock, why_unreadable=f"{type(exc).__name__}: {exc}"[:200])
 
     def why_not(self, worst: float, day_cap: float | None = None) -> str | None:
         """day_cap (Step 21): a lower daily cap for one kind of work (the editor), so the rest of the
@@ -176,7 +191,7 @@ class SpendGuard:
         c = self.cfg
         today = time.strftime("%Y-%m-%d", time.gmtime(self.now()))
         if not self.readable:
-            return "the spend ledger could not be read"
+            return "the spend ledger could not be read" + (f" ({self.why_unreadable})" if self.why_unreadable else "")
         if c.get("credits_expire") and today >= c["credits_expire"]:
             return f"the credits expired on {c['credits_expire']}"
         if self.day + worst > float(c.get("daily_cap_usd", 0)):
@@ -193,14 +208,12 @@ class SpendGuard:
         self.day += usd
         self.month += usd
         self.total += usd
-        self.spent_run += usd
-        self.calls_run += 1
 
 
 class EmergencyProvider(GeminiProvider):
     """The paid key. Same API and the same checks on its answers as the free models; before each call
     the SpendGuard must allow the call's worst case, else AIError(kind='cap') and the work waits.
-    The cost of each answer is in CallResult.extra['cost_usd']."""
+    The cost of the last answer is in `last_cost`."""
     name = "gemini_paid"
 
     def __init__(self, api_key: str, model: str, spend: SpendGuard, day_cap: float | None = None, **kw):
@@ -220,7 +233,6 @@ class EmergencyProvider(GeminiProvider):
         self.last_cost = 0.0
         why = self.spend.why_not(self.worst_cost(prompt), self.day_cap)
         if why:
-            self.spend.refused.append(why)
             raise AIError(self.name, f"emergency key not used: {why}", kind="cap")
         try:
             res = super().generate(prompt, schema)
@@ -234,7 +246,6 @@ class EmergencyProvider(GeminiProvider):
         usd = call_cost(self.model, res.input_tokens, res.output_tokens, self.spend.cfg, int(self.spend.now()))
         self.spend.add(usd)
         self.last_cost = usd
-        res.extra["cost_usd"] = usd
         return res
 
 

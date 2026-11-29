@@ -20,12 +20,10 @@
 //   POST /api/account/delete  {confirm, owner_confirm}  Step 17: "Delete my data" (Help); the owner needs owner_confirm too
 //   POST /api/admin/user-delete {id}    Step 17: delete a reader and all their data (owner only; never the owner)
 import { verifyInitData } from "./auth.js";
-import { CONFIG, candidateStatement, hhmm, localParts, nextSlot, planDigest } from "./digest.js";
+import { CONFIG, hhmm, localParts, nextSlot } from "./digest.js";
 import { SettingsError, TZ_AUTO, TZ_DEFAULT, nextDigestAfterChange, publicUser, validZone, validatePatch } from "./settings.js";
 import { adminStatements, adminSummary, shapeAdmin } from "./admin.js";
-import { dispatchJob } from "./github.js";
-import { digestWrites, sendDigest } from "./cron.js";
-import { errorStatement } from "./db.js";
+import { TOPICS_SQL, errorStatement, parseJson } from "./db.js";
 import { LANGS, chooseLang, effectiveLang, t, topicLabel } from "./i18n.js";
 import { setChatLanguage } from "./bot.js";
 import { TIP_AMOUNTS, allowedAmount, invoiceFields, refundTip, tipsStatements, shapeTips } from "./tips.js";
@@ -34,11 +32,12 @@ import { deleteUser } from "./account.js";
 import { ANNOUNCE_ADMIN_COUNT, announceAdminStatements, cancelAnnouncement, draftAnnouncement, previewAnnouncement,
   shapeAnnounce, startAnnouncement } from "./announce.js";
 import { FEEDBACK_ADMIN_COUNT, feedbackStatements, sendFeedback, shapeFeedback } from "./feedback.js";
-import { CUSTOM_ADMIN_COUNT, TOPICS_CFG, addTopic, adminTopicStatements, asTopicRows, customAdminStatements, enabledOnly,
-  followedStatement, publicCustom, removeStatements, shapeCustomAdmin, switchStatement, withCustomTopics } from "./custom.js";
+import { CUSTOM_ADMIN_COUNT, TOPICS_CFG, addTopic, adminTopicStatements, customAdminStatements, enabledOnly,
+  followedStatement, publicCustom, removeStatements, shapeCustomAdmin, switchStatement } from "./custom.js";
 
-const TOPICS_SQL = "SELECT tag, label_en, emoji, sort, is_default FROM topics ORDER BY sort";
 const USER_SQL = "SELECT * FROM users WHERE id = ?1";
+// One reader's row, the main topics and the reader's custom topics: what most routes read first.
+export const stateReads = (id) => [{ sql: USER_SQL, params: [id] }, { sql: TOPICS_SQL, params: [] }, followedStatement(id)];
 
 export function json(status, body) {
   return new Response(JSON.stringify(body), {
@@ -76,8 +75,7 @@ async function readBody(request) {
 // ------------------------------------------------------------------ settings
 
 async function open(db, tg, body, now, cfg, isOwner) {
-  const [rows, topics, custom] = await db.batch([{ sql: USER_SQL, params: [tg.id] }, { sql: TOPICS_SQL, params: [] },
-    followedStatement(tg.id)]);
+  const [rows, topics, custom] = await db.batch(stateReads(tg.id));
   const deviceTz = validZone(body?.tz) ? body.tz : null;
   const firstName = String(tg.first_name ?? "").slice(0, 64);
   const language = String(tg.language_code ?? "en").slice(0, 8);
@@ -120,8 +118,7 @@ async function open(db, tg, body, now, cfg, isOwner) {
 }
 
 async function saveSettings(db, tg, body, now, cfg, isOwner, io) {
-  const [rows, topics, custom] = await db.batch([{ sql: USER_SQL, params: [tg.id] }, { sql: TOPICS_SQL, params: [] },
-    followedStatement(tg.id)]);
+  const [rows, topics, custom] = await db.batch(stateReads(tg.id));
   const user = rows[0];
   if (!user) return fail(404, "reopen_simple");
   // Step 18: a refused change answers with the saved state too, so the Mini App rolls back to it
@@ -174,8 +171,7 @@ async function addCustom(db, env, tg, body, now, cfg, isOwner) {
 async function removeCustom(db, tg, body, now, cfg, isOwner) {
   const id = Number(body?.id);
   if (!Number.isInteger(id) || id <= 0) return fail(400, "bad_request");
-  const [rows, topics, custom] = await db.batch([{ sql: USER_SQL, params: [tg.id] }, { sql: TOPICS_SQL, params: [] },
-    followedStatement(tg.id)]);
+  const [rows, topics, custom] = await db.batch(stateReads(tg.id));
   const user = rows[0];
   if (!user) return fail(404, "reopen_simple");
   if (!custom.some((c) => c.id === id)) return json(200, state(user, topics, isOwner, cfg, custom));   // already gone
@@ -189,8 +185,7 @@ async function removeCustom(db, tg, body, now, cfg, isOwner) {
 async function switchCustom(db, tg, body, now, cfg, isOwner) {
   const id = Number(body?.id);
   if (!Number.isInteger(id) || id <= 0 || typeof body?.on !== "boolean") return fail(400, "bad_request");
-  const [rows, topics, custom] = await db.batch([{ sql: USER_SQL, params: [tg.id] }, { sql: TOPICS_SQL, params: [] },
-    followedStatement(tg.id)]);
+  const [rows, topics, custom] = await db.batch(stateReads(tg.id));
   const user = rows[0];
   if (!user) return fail(404, "reopen_simple");
   if (!custom.some((c) => c.id === id)) return json(200, state(user, topics, isOwner, cfg, custom));   // removed elsewhere
@@ -208,7 +203,7 @@ async function adminTopic(db, body, now) {
   const [[topic]] = await db.batch([{ sql: "SELECT id, tag, names, aliases FROM custom_topics WHERE id = ?1", params: [id] }]);
   if (!topic) return json(404, { ok: false, message: "That topic is already gone." });
   await db.batch(adminTopicStatements(topic, action, now));
-  const name = JSON.parse(topic.names || "{}").en || topic.tag;
+  const name = parseJson(topic.names, {}).en || topic.tag;
   if (action === "keywords") return json(200, { ok: true, message: `Keywords for "${name}" are refreshed by the next hourly run.` });
   return json(200, { ok: true, message: action === "block" ? `Blocked "${name}": deleted, and it cannot be created again.`
     : `Deleted "${name}". Its followers no longer have it.` });

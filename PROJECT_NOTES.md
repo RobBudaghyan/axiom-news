@@ -411,16 +411,22 @@ bot @axiom_news_bot at the end.
   order and caps. Python 221 tests, Worker 373, click-through 248, 37 of 37 rules broken on purpose caught. Details in
   `reports/step-20-ai-resilience.md`.
 
-- **Step 21 (2026-11-29): stabilize, on staging, waiting for "ship it".** Audit of 7 days
+- **Step 21 (2026-11-29): stabilize, shipped 2026-11-29.** Audit of 7 days
   (`reports/step-21-audit.md`): the main Gemini key on 402 since 2026-11-23 was the root of the late news and the
   English digests. French and Armenian removed; paid key and Groq budgeted so the editor keeps working; 3 h
   expiry; main key alert; daily health lines in Admin. Python 223 tests, Worker 373, click-through 188. Details in
   `reports/step-21-stabilize.md`.
+- **Step 22 (2026-11-29): review, cleanup and reliability, on staging, waiting for "ship it".** Review in
+  `reports/step-22-review.md`; Batch 1 (4,539 fewer lines, one-off and archive scripts deleted, shared helpers,
+  about 28k prompt tokens a day less) and Batch 2 (one owner alert not two, announcement retries, Telegram
+  timeouts, no double D1 writes, the paid key's editor cap enforced, every Groq request logged). Python 233 tests,
+  Worker 368, click-through 188. Details in `reports/step-22-cleanup.md`.
 
 ## Next step
-**The owner: a new free Gemini key** (still 402 on 2026-11-29; steps in `OWNER_GUIDE.md`, "Main Gemini key"),
-and "ship it" for Step 21 (order at ship: `node scripts/migrate-step21.mjs` BEFORE `deploy:prod`, then
-`setup-bot.mjs`, then merge to main). Re-render the branding listed in `reports/step-21-stabilize.md`.
+"Ship it" for Step 22 (order in `reports/step-22-cleanup.md`). Later (Batch 3 of the review): a pass-1 check that
+refuses an article sharing nothing with its story (about 5% of articles were in the wrong story), an editor merge
+guard, the medium-risk editor prompt cuts, the reminder query and blocked readers. Re-render the branding listed
+in `reports/step-21-stabilize.md`.
 Live (Step 19 shipped; the owner checks the new-user flow on his phone and redoes the BotFather previews). Watch the first days: new readers' welcome, setup and sample digest; Admin "Free limit used" (D1
 writes projected about 31% a day); Worker CPU per tick (2 ms after the launch); the editor (45 stories a
 call). Open: staging in its own free Cloudflare account (guide in `reports/step-17c-database-writes.md`),

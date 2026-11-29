@@ -5,9 +5,9 @@
 //   never:   pass 1 and the editor
 // Pure functions plus one SQL statement; no Intl (the Pacific day is computed by the US rule).
 import BUDGET from "../../config/ai_budget.json" with { type: "json" };
+import { DAY } from "./db.js";
 
 export { BUDGET };
-const DAY = 86400;
 
 export const COUNT_SQL = `
 SELECT model, count(*) AS calls,

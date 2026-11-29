@@ -2,7 +2,7 @@
 
 The third AI step of the hourly run (`job/translate.py`), after the editor. It translates the
 headline and description of every story that could reach a digest into each language that an
-active user reads (`config/languages.json`), one call per language per run. The job checks every
+active user reads (`config/languages.json`), one batch per language per run. The job checks every
 answer in code (same numbers, glossary names, the right script, no dashes) and redoes a rejected
 story next hour, with the reason as a note.
 
@@ -21,31 +21,22 @@ live in Armenia. Translate each story below: its headline and its description.
 Rules:
 1. Translate faithfully, like a professional news translator. Add nothing, leave nothing out,
    no comments, no explanations. Keep the tone neutral and the sentences short.
-2. Numbers: keep every number from the English as digits, the same number (dates, years,
-   amounts, percentages, counts, ages). Use the normal number style of {language} (for example
-   3 500 or 3,5 where that is usual), but never write a number as a word, never turn a word into
-   a number, never round and never add a number that is not in the English.
+2. Numbers: keep every number as digits and unchanged, in the usual {language} style (3 500,
+   3,5). Never write a number as a word, round it or add one.
 3. Names: use exactly the forms in NAMES below (decline them as the grammar needs). For other
    people, places and organisations use the spelling that quality media in {language} use.
    Common abbreviations take their usual form in {language} (NATO, EU, UN and so on).
-4. Spelling: write correct, natural {language} with its full alphabet: every accent, every
-   apostrophe, every letter the language needs. Keep the hyphen in every word that has one
-   (compound words, names, 24-hour and the like).
-5. Long dashes only: never use an em dash or an en dash between words. Use a colon, a comma or
-   a new sentence instead. (This rule is about long dashes only; hyphens inside words stay.)
-6. Grammar: check case, gender and number agreement, especially after numbers and in
+4. Spelling: correct, natural {language}; keep the hyphen in hyphenated words (24-hour).
+5. Grammar: check case, gender and number agreement, especially after numbers and in
    declined names.
-7. The headline is one sentence with no full stop at the end, written the way headlines are
-   written in {language}. The description keeps the same sentences as the English.
-8. A story with "retry_note" was translated before and rejected by a check: read the note and
+6. The headline is one sentence in {language} headline style; the description keeps the English
+   sentences.
+7. A story with "retry_note" was translated before and rejected by a check: read the note and
    fix exactly that.
-9. Meaning: these are news stories. Every word takes its NEWS meaning (intelligence = spy
-   agencies, special services = security agencies, strike = an attack, sanctions = penalties).
-   TERMS below gives the right word for the ambiguous ones. Never guess a word you do not know:
-   choose the plain, common news word.
-10. "source_title" is the original headline of the article the story comes from, often in
-   Russian, Armenian or another language. Use it only to understand what the story means; you
-   translate the English headline and description, nothing else.
+8. Meaning: every word takes its NEWS meaning (intelligence = spy agencies, strike = attack);
+   TERMS gives the right word. If unsure, use the plain common news word.
+9. "source_title" (the original headline, often Russian or Armenian) is context only: translate
+   the English.
 {style}
 
 NAMES:
@@ -59,14 +50,13 @@ STORIES (JSON):
 
 Answer with JSON only, one item for every story, with the same ids:
 {"items": [{"id": "S12", "headline": "...", "description": "..."}]}
-If a story has an empty description, give an empty description.
 ```
 
 ## Language notes
 
 ```json
 {
-  "ru": "Russian: standard press style (like RBC or Kommersant). The English word digest is always сводка (never дайджест). Headlines in the past tense for events that happened (Бахрейн перехватил, not перехватывает), as Russian news sites write them. In Russian typography a dash between subject and predicate is common: never use it, rephrase or use a colon. Quotation marks: «». Ukrainian place names in their usual Russian press form (Киев, Харьков, Запорожье). Ukraine always takes на, never в: на Украине, на Украину, с Украины (never в Украине, в Украину); the war is война на Украине. Armenia's Prime Minister is премьер-министр."
+  "ru": "Russian: standard press style (like RBC or Kommersant). The English word digest is always сводка (never дайджест). Headlines in the past tense for events that happened (Бахрейн перехватил, not перехватывает), as Russian news sites write them. In Russian typography a dash between subject and predicate is common: never use it, rephrase or use a colon. Quotation marks: «». Ukrainian place names in their usual Russian press form (Киев, Харьков, Запорожье). Ukraine takes на, never в (на Украине, на Украину, с Украины). Armenia's Prime Minister is премьер-министр."
 }
 ```
 

@@ -1,8 +1,7 @@
 # Topic list. Users subscribe to topics; the hourly AI pass tags each story with them.
 #   tag:        internal id, stored in the database. Never rename an existing tag
 #               (users' saved choices refer to it); add a new one instead.
-#   label:      what users see, per language. v1 shows only `en`; `ru` is kept
-#               ready for when Russian is added.
+#   label:      what users see, per language (English and Russian).
 #   emoji:      shown next to the label in the Mini App.
 #   definition: given to the AI so it knows what belongs here and what doesn't.
 #               (Old-project lesson: a bare label alone caused wrong tags.)
@@ -16,8 +15,7 @@ topics:
       Government, elections, legislation, diplomacy, sanctions, major court rulings, and
       armed conflicts anywhere in the world: military operations, attacks, terrorism,
       ceasefires, peace talks, arms deliveries and major defence developments. Any
-      country, Russia's domestic politics included. Stories about the Ukraine war or an
-      Iran war also get this tag. Not: economy and market news (that is economy_markets)
+      country, Russia's domestic politics included. Not: economy and market news (that is economy_markets)
       unless a government decision is the core of the story, technology (that is
       tech_ai), celebrity news, sports, lifestyle.
 

@@ -9,11 +9,11 @@
 // digests still work, just less well, when the editor is down.
 import CONFIG from "../../config/digest.json" with { type: "json" };
 import LINE_EMOJI from "../../config/line_emoji.json" with { type: "json" };
-import { FORBIDDEN, effectiveLang, plural, t, timeText, topicLabel } from "./i18n.js";
+import { FORBIDDEN, effectiveLang, noDashes, plural, t, timeText, topicLabel } from "./i18n.js";
+import { DAY } from "./db.js";
 
 export { CONFIG };
 
-const DAY = 86400;
 
 // ------------------------------------------------------------------ selection (SQL)
 
@@ -207,12 +207,9 @@ function cut(text, max) {
   return text.length <= max ? text : `${text.slice(0, max).replace(/\s+\S*$/, "")}...`;
 }
 
-// Same rules as job/ai.py clean_summary: one line, no em/en dash.
+// Same rules as job/ai.py one_line: one line, no long dash.
 export function cleanText(text) {
-  return String(text ?? "")
-    .replace(/[\u0000-\u001f\u007f]/g, " ")
-    .replace(/\s+[‒–—―]\s+/g, ", ")
-    .replace(/[‒–—―]/g, "-")
+  return noDashes(String(text ?? "").replace(/[\u0000-\u001f\u007f]/g, " "))
     .replace(/\s+/g, " ")
     .replace(/\s+([,.;:])/g, "$1")
     .trim();
@@ -233,11 +230,6 @@ export function greeting(hour, lang = "en") {
   return t(lang, hour < 12 ? "digest.greeting_morning" : hour < 18 ? "digest.greeting_afternoon" : "digest.greeting_evening");
 }
 
-// "2 PM", "2:30 PM", "12 PM" (noon), "12 AM" (midnight).
-export function clock12(p) {
-  return timeText("en", p);
-}
-
 // "Good evening, Sam. Since 2 PM, 6 stories for you:" (no name if Telegram gave none). The first
 // digest, or one after more than 24 h, says "In the last 24 hours". In the digest's language
 // (Step 9: "Добрый вечер, Sam. С 14:00 для вас 6 историй:"); the first name is never changed.
@@ -252,8 +244,7 @@ function greetingParts(opts, cfg) {
   const recent = lastDigestAt && now - lastDigestAt <= cfg.max_lookback_hours * 3600;
   const time = recent ? timeText(lang, localParts(lastDigestAt, tz)) : null;
   const since = recent ? t(lang, "digest.since_mid", { time }) : t(lang, "digest.last24_mid");
-  const sinceStart = recent ? t(lang, "digest.since_start", { time }) : t(lang, "digest.last24_start");
-  return { hello, since, sinceStart, lang, sample: !!opts.sample };
+  return { hello, since, lang, sample: !!opts.sample };
 }
 
 // ------------------------------------------------------------------ fallback line emoji
@@ -324,26 +315,10 @@ export const storyLink = (s, inner) => `<a href="${escapeAttr(s.best_url)}">${in
 // (fitToLength) measures those same pieces, so the cut always counts the format that is sent:
 //   header(parts, count)    the first line when there are stories; quiet(parts) the note when none
 //   heading({label, emoji}, i) the title of the i-th topic section (0 = the first);
-//                           story(s, n) one story (n: its number)
+//                           story(s) one story
 //   label(text)             an optional preview label above everything
 //   gap                     what joins the pieces; count(text) the length the way Telegram counts it
 //   kind                    "html" (sendMessage, HTML parse mode) or "rich" (sendRichMessage)
-// CLASSIC is the Step 5 format (format B): numbered stories with the editor's emojis, an
-// underlined heading with the topic emoji, the outlet alone on the last line.
-export const CLASSIC = {
-  name: "classic", kind: "html", gap: "\n\n", count: visibleLength, label: (x) => x,
-  header: ({ hello, sinceStart, lang, sample }, count) => (sample ? `${hello}, ${t(lang, "digest.sample_line")}:`
-    : t(lang, "digest.header", { hello, since: sinceStart, count, stories: plural(lang, count, "digest.stories") })),
-  quiet: ({ hello, since, lang }) => t(lang, "digest.quiet", { hello, since }),
-  heading: (x) => `${x.emoji ? `${x.emoji} ` : ""}<b><u>${escapeHtml(x.label)}</u></b>`,
-  story: (s, n) => {
-    const emojis = s.emojis || s.fallbackEmoji;
-    const head = `${n}. ${emojis ? `${emojis} ` : ""}<b>${escapeHtml(s.headline)}</b>`;
-    const desc = s.description ? `\n\n${escapeHtml(s.description)}` : "";
-    return `${head}${desc}\n${storyLink(s, escapeHtml(s.best_source))}`;
-  },
-};
-
 // Step 11 (owner's choice, design "E5f" of reports/step-11-design.md): a Telegram rich message
 // (sendRichMessage, Bot API 10.1+). A one-line greeting; each topic in a centred, bordered box
 // with its emoji, a divider line between topics; each story: the editor's emojis, the headline in
@@ -366,13 +341,12 @@ export const RICH = {
   },
 };
 
-// The layout every digest uses (the Worker cron, Admin "digest now", digest-cli). opts.layout
-// overrides it (design previews, the Step 8 fold test).
+// The layout every digest uses (the Worker cron, Admin "digest now", digest-cli). The Step 5 format
+// (numbered stories in a plain HTML message) was removed in Step 22; it is in git history.
 export const LAYOUT = RICH;
-const layoutOf = (opts) => opts.layout ?? LAYOUT;
 
 // topics: rows of the D1 `topics` table. Returns {tag: {label, emoji}}, labels in `lang` (Step 9).
-// Step 13: rows of custom topics carry `names` (JSON {en, ru}; older rows may also hold hy and fr, unused since Step 21).
+// Step 13: rows of custom topics carry `names` (JSON {en, ru}; older rows may hold more languages, unused).
 export function topicInfoFrom(topics, lang = "en") {
   const out = {};
   for (const x of topics ?? []) {
@@ -390,17 +364,16 @@ export function topicInfoFrom(topics, lang = "en") {
 }
 const infoOf = (topicInfo, tag) => topicInfo[tag] ?? { label: tag, emoji: "" };
 
-// Topic groups in the order of their best story; the numbering runs on across groups.
+// Topic groups in the order of their best story.
 function groupsOf(stories, topicInfo, L) {
   const groups = new Map();
   for (const s of stories) {
     if (!groups.has(s.primary)) groups.set(s.primary, []);
     groups.get(s.primary).push(s);
   }
-  let n = 0;
   return [...groups].map(([tag, list], i) => ({
     heading: L.heading(infoOf(topicInfo, tag), i),
-    blocks: list.map((s) => ({ id: s.id, text: L.story(s, ++n) })),
+    blocks: list.map((s) => ({ id: s.id, text: L.story(s) })),
   }));
 }
 
@@ -429,17 +402,17 @@ function prepare(stories, topicInfo) {
 //    story can go;
 //  - otherwise the lowest relevance goes first; on a tie, from the section with the most stories
 //    (what the old 40% topic cap was for), then the lower global score, then the older story.
-// Each piece is measured once with the layout that sends it (Step 11); story numbers and the story
-// count in the greeting are measured as "99", so the estimate is never shorter than the real
-// message. Returns {kept, cut}, both in the input order.
+// Each piece is measured once with the layout that sends it (Step 11); the story count in the
+// greeting is measured as "99", so the estimate is never shorter than the real message. Returns
+// {kept, cut}, both in the input order.
 export function fitToLength(stories, opts, cfg = CONFIG) {
   const topicInfo = opts.topicInfo ?? {};
-  const L = layoutOf(opts);
+  const L = LAYOUT;
   const list = prepare(stories, topicInfo);
   const limit = cfg.message_char_limit;
   const gap = L.count(L.gap);
   const fixed = (opts.label ? L.count(L.label(opts.label)) + gap : 0) + L.count(L.header(greetingParts(opts, cfg), 99));
-  const blockLen = new Map(list.map((s) => [s.id, L.count(L.story(s, 99))]));
+  const blockLen = new Map(list.map((s) => [s.id, L.count(L.story(s))]));
   const headLen = new Map();
   for (const s of list) {
     if (!headLen.has(s.primary)) headLen.set(s.primary, L.count(L.heading(infoOf(topicInfo, s.primary), 1)));
@@ -476,12 +449,12 @@ export function fitToLength(stories, opts, cfg = CONFIG) {
 }
 
 // Builds the digest message from stories in display order: the header (or the quiet note), then
-// topic sections in the order of their best story, numbering running on across sections. Returns
+// topic sections in the order of their best story. Returns
 // {text, storyIds, stories, kind}. Refuses an em/en dash and anything over Telegram's 4,096
 // characters; planDigest keeps it under the (lower) fold limit.
 export function buildMessage(stories, opts, cfg = CONFIG) {
   const topicInfo = opts.topicInfo ?? {};
-  const L = layoutOf(opts);
+  const L = LAYOUT;
   const list = prepare(stories, topicInfo);
   const parts = greetingParts(opts, cfg);
   const pieces = [...(opts.label ? [L.label(opts.label)] : []), list.length ? L.header(parts, list.length) : L.quiet(parts)];
@@ -548,7 +521,7 @@ export function planDigest(user, candidates, topics, now, cfg = CONFIG, opts = {
   mopts.greeting = greetingParts(mopts, cfg);
   let { kept, cut } = fitToLength(picked, mopts, cfg);
   let msg = buildMessage(kept, mopts, cfg);
-  while (layoutOf(mopts).count(msg.text) > cfg.message_char_limit && kept.length > 1) {   // cannot happen (the estimate is high); a guard
+  while (LAYOUT.count(msg.text) > cfg.message_char_limit && kept.length > 1) {   // cannot happen (the estimate is high); a guard
     cut = [...cut, kept[kept.length - 1]];
     kept = kept.slice(0, -1);
     msg = buildMessage(kept, mopts, cfg);

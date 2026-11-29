@@ -13,13 +13,12 @@
 // The hourly job keeps a story on the topic only if one of them is in its English headline or
 // description (job/custom.py KeywordRule); a topic saved with too few is filled by the job later.
 import TOPICS_CFG from "../../config/custom_topics.json" with { type: "json" };
-import { DICTS, FORBIDDEN, LANGS, t, topicLabel } from "./i18n.js";
+import { DICTS, FORBIDDEN, LANGS, noDashes, t, topicLabel } from "./i18n.js";
 import { BUDGET, countStatement, guardState } from "./guard.js";
 import { callCost, spendInsert, spendStatement, whyNot, worstCost } from "./spend.js";
+import { DAY, metaPut, parseJson, utcDay } from "./db.js";
 
 export { TOPICS_CFG };
-const DAY = 86400;
-export const CUSTOM_TAG = /^c\d+$/;
 export const NAME_LANGS = ["en", "ru"];   // Step 21: French and Armenian removed
 const REASON_CODES = ["ok", "nonsense", "offensive", "private_person", "no_news", "too_broad"];
 const MAX_REASON = 160, MAX_NAME = 40, MAX_DEFINITION = 300, MAX_QUERY = 120;
@@ -48,10 +47,7 @@ export function normName(s) {
     .replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 }
 
-export function parseJson(v, fallback) {
-  if (v && typeof v === "object") return v;
-  try { const x = JSON.parse(v ?? "null"); return x ?? fallback; } catch { return fallback; }
-}
+export { parseJson };   // kept for callers that import it from here
 
 // The name a reader sees: their language, else English.
 export function customName(row, lang) {
@@ -202,7 +198,7 @@ export const CHECK_SCHEMA = {
 
 // One line, no dashes (owner rule), cut at a word.
 export function cleanText(s, max) {
-  let x = cleanInput(s).replace(/\s+[‒–—―]\s+/g, ", ").replace(/[‒–—―]/g, "-").replace(/["«»“”]/g, "").trim();
+  let x = noDashes(cleanInput(s)).replace(/["«»“”]/g, "").trim();
   if (x.length > max) x = `${x.slice(0, max).replace(/\s+\S*$/, "")}...`;
   return x;
 }
@@ -265,13 +261,11 @@ export function providers(env, cfg = BUDGET) {
   const ch = cfg.chain ?? {};
   const out = [];
   if (env.GEMINI_API_KEY) {
-    const models = [...(ch.worker_gemini_free ?? ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"])];
-    if (env.GEMINI_MODEL) models[0] = env.GEMINI_MODEL;
-    if (env.GEMINI_FALLBACK_MODEL && models.length > 1) models[1] = env.GEMINI_FALLBACK_MODEL;
+    const models = ch.worker_gemini_free ?? ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"];
     for (const model of [...new Set(models)]) out.push({ name: "gemini", model });
   }
   if (env.GROQ_API_KEY) {
-    for (const model of ch.groq ?? [env.GROQ_MODEL || "openai/gpt-oss-120b"]) out.push({ name: "groq", model });
+    for (const model of ch.groq ?? ["openai/gpt-oss-120b"]) out.push({ name: "groq", model });
   }
   if (env.GEMINI_EMERGENCY_API_KEY && cfg.emergency?.model) out.push({ name: "gemini_paid", model: cfg.emergency.model, paid: true });
   return out;
@@ -436,7 +430,7 @@ export function mainMatch(norm, mainTopics, aliases = TOPICS_CFG.main_aliases ??
 }
 
 // POST /api/topics/add {name}. ctx: {db, env, user (users row), lang, now, isOwner, mainTopics,
-// cfg, budget}. Returns {status, result: {kind, name?, reason?}} or throws a code (400) for bad input.
+// cfg, budget}. Returns {status, result: {kind, name?, reason?}}; bad input is {error, vars} (a 400 for the Mini App).
 // kind: added, joined, rejected, main_topic, delayed, failed. The caller returns the new state.
 export async function addTopic(ctx, body) {
   const { db, env, user, lang, now, isOwner, mainTopics } = ctx;
@@ -477,7 +471,7 @@ export async function addTopic(ctx, body) {
     const reason = t(lang, "errors.topic_later");
     return result("delayed", { reason }, [checkRow(user.id, now, input, "delayed", null, g.reasons.join("; "), false)]);
   }
-  // 4. one AI call (Gemini, its second model, then Groq)
+  // 4. one AI call down the chain (the free Gemini models, Groq in rotation, then the paid key under its caps)
   const prompt = checkPrompt({ input, lang, mainTopics, existing, now }, cfg);
   const { answer, calls } = await (ctx.ask ?? askAI)(env, prompt, lang, now, { db });
   const logs = aiCallStatements(calls);
@@ -523,7 +517,7 @@ export async function addTopic(ctx, body) {
   return { result: { kind: "added", name: a.names[lang] || a.names.en } };
 }
 
-async function join(ctx, topic, input, norm, followed, ai, result, logs = []) {
+function join(ctx, topic, input, norm, followed, ai, result, logs = []) {
   const { user, lang, now } = ctx;
   const name = customName(topic, lang);
   if (followed.some((f) => f.id === topic.id)) return { error: "topic_have", vars: { name } };
@@ -532,7 +526,7 @@ async function join(ctx, topic, input, norm, followed, ai, result, logs = []) {
     checkRow(user.id, now, input, "joined", topic.id, null, ai)]);
 }
 
-async function refuseMain(ctx, main, input, ai, result, logs = []) {
+function refuseMain(ctx, main, input, ai, result, logs = []) {
   const { user, lang, now } = ctx;
   const reason = t(lang, "errors.topic_main", { name: topicLabel(lang, main.tag, main.label_en) });
   return result("main_topic", { reason }, [...logs, checkRow(user.id, now, input, "main_topic", null, main.tag, ai)]);
@@ -559,11 +553,11 @@ export function removeStatements(userId, topicId, now) {
 // ------------------------------------------------------------------ Admin (owner only)
 
 export function customAdminStatements(now) {
-  const day = new Date(now * 1000).toISOString().slice(0, 10);
+  const day = utcDay(now);
   return [
     { sql: `SELECT t.id, t.tag, t.names, t.emoji, t.queries, t.boost_max, t.created_at, t.searched_at, t.orphan_since,
   (SELECT count(*) FROM custom_follows f WHERE f.topic_id = t.id) AS followers,
-  (SELECT count(*) FROM custom_follows f JOIN users u ON u.id = f.user_id WHERE f.topic_id = t.id AND f.enabled = 1 AND u.paused = 0 AND u.blocked = 0) AS active,
+  (SELECT count(*) FROM custom_follows f JOIN users u ON u.id = f.user_id WHERE f.topic_id = t.id AND f.enabled = 1 AND u.blocked = 0) AS active,
   d.searches, d.fetched, d.dup_dropped, d.new_items
 FROM custom_topics t LEFT JOIN custom_topic_days d ON d.topic_id = t.id AND d.day = ?1 ORDER BY t.id`, params: [day] },
     { sql: "SELECT x.value AS tag, count(*) AS stories, sum(s.main_topic = x.value) AS main FROM stories s, json_each(s.topics) x " +
@@ -648,7 +642,6 @@ export function guardAlert(countRows, metaRows, now, budget = BUDGET) {
     text: `Axiom News alert: AI budget level ${level}: ${what}. Why: ${reasons || "see Admin"}. ` +
       "Gemini's free day resets at midnight Pacific time; this is the only such alert today.\nWhat to do: nothing if it is rare; " +
       "if it comes most days, add a reader language less or lower the soft limits in config/ai_budget.json (Admin > AI shows the calls).",
-    writes: [{ sql: "INSERT INTO meta (key, value) VALUES ('ai_guard_alert_day', ?1) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-               params: [live.day] }],
+    writes: [metaPut("ai_guard_alert_day", live.day)],
   };
 }

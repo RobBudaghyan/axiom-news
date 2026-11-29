@@ -5,12 +5,8 @@
     "greeting_afternoon": "Good afternoon",
     "greeting_evening": "Good evening",
     "hello_name": "{greeting}, {name}",
-    "since_start": "Since {time}",
     "since_mid": "since {time}",
-    "last24_start": "In the last 24 hours",
     "last24_mid": "in the last 24 hours",
-    "header": "{hello}. {since}, {count} {stories} for you:",
-    "quiet": "{hello}. Quiet period: nothing important on your topics {since}.",
     "stories": {
       "one": "story",
       "other": "stories"
@@ -28,7 +24,6 @@
     "ukraine_war": "Ukraine War"
   },
   "bot": {
-    "welcome_new": "👋 Welcome to Axiom News, {name}.",
     "welcome_back": "👋 Welcome back, {name}.",
     "friend": "friend",
     "welcome_times": "🕘 Your digests: {times} ({zone}).",

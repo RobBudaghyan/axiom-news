@@ -24,6 +24,16 @@ API = "https://api.cloudflare.com/client/v4"
 
 Statement = tuple[str, Sequence]
 
+# Step 22 (H6): statements that change something again when run twice. A plain INSERT (no ON
+# CONFLICT, OR IGNORE or OR REPLACE) adds a second row; "x = x + ?" adds twice.
+PLAIN_INSERT = re.compile(r"^\s*INSERT\b(?!.*\b(?:ON\s+CONFLICT|OR\s+IGNORE|OR\s+REPLACE)\b)", re.I | re.S)
+INCREMENT = re.compile(r"\b(\w+)\s*=\s*\1\s*\+", re.I)
+
+
+def repeatable(sql: str) -> bool:
+    """True when running the statement twice leaves the same result as once."""
+    return not (PLAIN_INSERT.search(sql) or INCREMENT.search(sql))
+
 
 class D1Error(Exception):
     pass
@@ -31,11 +41,13 @@ class D1Error(Exception):
 
 class D1:
     def __init__(self, account_id: str, database_id: str, token: str, *,
-                 timeout: float = 40, session: requests.Session | None = None):
+                 timeout: float = 40, session: requests.Session | None = None,
+                 sleep=time.sleep):
         self.url = f"{API}/accounts/{account_id}/d1/database/{database_id}/query"
         self.session = session or requests.Session()
         self.session.headers.update({"Authorization": f"Bearer {token}"})
         self.timeout = timeout
+        self.sleep = sleep
         self.calls = 0          # REST calls made (for stats)
         self.rows_written = 0
         self.rows_read = 0
@@ -52,29 +64,44 @@ class D1:
         return [(k, v[0], v[1]) for k, v in rows]
 
     def _post(self, body: dict) -> list[dict]:
+        """One REST call, retried up to 3 times. Step 22 (H6): a batch with a statement that is not
+        repeatable is retried only when D1 surely did not run it (a 429, or no connection made);
+        after a timeout or a 5xx it may have run, so it fails instead of writing twice."""
         last = None
+        sqls = [b["sql"] for b in body["batch"]] if "batch" in body else [body["sql"]]
+        once_only = not all(repeatable(s) for s in sqls)
         for attempt in range(3):
+            if attempt:
+                self.sleep(2 * attempt)
             try:
                 resp = self.session.post(self.url, json=body, timeout=self.timeout)
+            except requests.ConnectTimeout:
+                last = "network error ConnectTimeout"      # never reached D1: safe to retry
+                continue
             except requests.RequestException as exc:
                 last = f"network error {type(exc).__name__}"
-            else:
-                self.calls += 1
-                if resp.status_code < 500 and resp.status_code != 429:
+                if once_only:
+                    raise D1Error(f"D1 write not retried (it may have run): {last}") from None
+                continue
+            self.calls += 1
+            if resp.status_code < 500 and resp.status_code != 429:
+                try:
                     data = resp.json()
-                    if not data.get("success"):
-                        msg = "; ".join(e.get("message", str(e)) for e in data.get("errors") or [])
-                        raise D1Error(f"D1 HTTP {resp.status_code}: {msg or resp.text[:300]}")
-                    results = data["result"]
-                    sqls = [b["sql"] for b in body["batch"]] if "batch" in body else [body["sql"]]
-                    for i, r in enumerate(results):
-                        meta = r.get("meta") or {}
-                        self.rows_written += meta.get("rows_written") or 0
-                        self.rows_read += meta.get("rows_read") or 0
-                        self._note(sqls[min(i, len(sqls) - 1)], meta.get("rows_read") or 0)
-                    return results
-                last = f"HTTP {resp.status_code}: {resp.text[:200]}"
-            time.sleep(2 * (attempt + 1))
+                except ValueError:
+                    raise D1Error(f"D1 HTTP {resp.status_code}: {resp.text[:300]}") from None
+                if not data.get("success"):
+                    msg = "; ".join(e.get("message", str(e)) for e in data.get("errors") or [])
+                    raise D1Error(f"D1 HTTP {resp.status_code}: {msg or resp.text[:300]}")
+                results = data["result"]
+                for i, r in enumerate(results):
+                    meta = r.get("meta") or {}
+                    self.rows_written += meta.get("rows_written") or 0
+                    self.rows_read += meta.get("rows_read") or 0
+                    self._note(sqls[min(i, len(sqls) - 1)], meta.get("rows_read") or 0)
+                return results
+            last = f"HTTP {resp.status_code}: {resp.text[:200]}"
+            if once_only and resp.status_code != 429:
+                raise D1Error(f"D1 write not retried (it may have run): {last}")
         raise D1Error(f"D1 request failed after retries: {last}")
 
     def query(self, sql: str, params: Sequence = ()) -> list[dict]:

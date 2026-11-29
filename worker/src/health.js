@@ -3,6 +3,7 @@
 // "no news run" after 2 hours (was 3).
 import { hhmm, localParts, zoneLabel } from "./digest.js";
 import { ALERT_DAYS_KEY, alertText } from "./watch.js";
+import { metaPut } from "./db.js";
 
 export const NO_SUCCESS_S = 2 * 3600;      // alert if no ok/partial run for 2 hours
 export const STUCK_S = 30 * 60;            // a run still "running" after 30 min died
@@ -13,10 +14,6 @@ export const HEALTH_STATEMENTS = [
   { sql: "SELECT key, value FROM meta WHERE key IN ('last_alerted_run_id', ?1)", params: [ALERT_DAYS_KEY] },
 ];
 
-const put = (key, value) => ({
-  sql: "INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-  params: [key, String(value)],
-});
 
 // runs: newest first. lastOk: [{started_at}] or []. meta: [{key, value}].
 // extra: problems found elsewhere this tick (e.g. the GitHub dispatch failed).
@@ -56,5 +53,5 @@ export function assessHealth({ runs, lastOk, meta, extra = [] }, now, tz) {
     candidates.push({ kind: "no_run", text: alertText(`${p}. Digests still go out, with older stories.`,
       "check GitHub Actions for failed or missing runs, then press Run news job now in Admin.") });
   }
-  return { problems, candidates, writes: newestRunId !== alerted ? [put("last_alerted_run_id", newestRunId)] : [] };
+  return { problems, candidates, writes: newestRunId !== alerted ? [metaPut("last_alerted_run_id", String(newestRunId))] : [] };
 }

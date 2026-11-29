@@ -60,6 +60,19 @@ def _error_detail(resp: requests.Response) -> str:
     return msg + (f" [quota: {', '.join(quotas)}]" if quotas else "")
 
 
+def _answer_body(provider: str, resp: requests.Response) -> dict:
+    """The JSON body of a 200 answer. Step 22 (H5): a body that is not a JSON object (a proxy's HTML
+    page, a cut-off answer) is a bad answer (kind 'invalid': one retry, then the next provider),
+    never an exception that ends the run."""
+    try:
+        data = resp.json()
+    except ValueError:
+        raise AIError(provider, f"HTTP 200 with a body that is not JSON: {resp.text[:120]!r}", kind="invalid") from None
+    if not isinstance(data, dict):
+        raise AIError(provider, "HTTP 200 with a JSON body that is not an object", kind="invalid")
+    return data
+
+
 def _retry_delay(resp: requests.Response) -> float | None:
     if resp.headers.get("retry-after"):
         try:
@@ -120,7 +133,6 @@ class GeminiProvider:
         self.model = model
         self.retry_delays = retry_delays   # waits before retrying a 500/503 ("high demand")
         self.sleep = sleep
-        self.retries = 0
         self.timeout = timeout
         self.max_output_tokens = max_output_tokens
         self.thinking_level = thinking_level
@@ -182,7 +194,6 @@ class GeminiProvider:
                 break
             if self.budget is not None and not self.budget.take(delay):
                 break                      # the run's retry time is used up: hand on now
-            self.retries += 1
             self.sleep(delay)
         ms = int((time.monotonic() - t0) * 1000)
         if resp.status_code in (500, 503):
@@ -199,7 +210,7 @@ class GeminiProvider:
                 self.dead = f"HTTP {resp.status_code}"   # no such model, or no free quota left today
             raise AIError(self.name, f"HTTP {resp.status_code}: {detail}", kind=kind,
                           status=resp.status_code, retry_after=_retry_delay(resp))
-        data = resp.json()
+        data = _answer_body(self.name, resp)
         usage = data.get("usageMetadata") or {}
         in_tok = usage.get("promptTokenCount")
         out_tok = (usage.get("candidatesTokenCount") or 0) + (usage.get("thoughtsTokenCount") or 0)
@@ -245,9 +256,8 @@ class GroqProvider:
     def __init__(self, api_key: str, model: str, *, timeout: float = 120,
                  max_output_tokens: int = 3000, reasoning_effort: str | None = "low",
                  session: requests.Session | None = None,
-                 sleep: Callable[[float], None] = time.sleep, wait_429: bool = True):
+                 sleep: Callable[[float], None] = time.sleep):
         self.model = model
-        self.wait_429 = wait_429     # Step 20: in a GroqPool a 429 moves on to the next model instead
         self.dead: str | None = None
         self.timeout = timeout
         self.max_output_tokens = max_output_tokens
@@ -268,38 +278,21 @@ class GroqProvider:
                 self.limits[key] = _parse_duration(h[key])
         self.limits["at"] = time.monotonic()
 
-    def wait_for_tokens(self, needed: int) -> float:
-        """Sleep until the tokens-per-minute window has room for `needed` tokens."""
-        remaining = self.limits.get("x-ratelimit-remaining-tokens")
-        reset = self.limits.get("x-ratelimit-reset-tokens")
-        if remaining is None or reset is None or needed <= remaining:
-            return 0.0
-        waited = max(0.0, reset - (time.monotonic() - self.limits["at"])) + 1.0
-        waited = min(waited, 65.0)
-        self.sleep(waited)
-        return waited
-
     def generate(self, prompt: str, schema: dict | None) -> CallResult:
         body: dict = {"model": self.model, "temperature": 0.2,
                       "max_completion_tokens": self.max_output_tokens,
                       "messages": [{"role": "user", "content": prompt}]}
         if schema is not None:
             body["response_format"] = {"type": "json_schema",
-                                       "json_schema": {"name": "story_batch", "schema": schema}}
+                                       "json_schema": {"name": "answer", "schema": schema}}
         if self.reasoning_effort and self.model.startswith("openai/gpt-oss"):
             body["reasoning_effort"] = self.reasoning_effort   # Step 20: only gpt-oss takes "low"
         t0 = time.monotonic()
-        for attempt in range(3):
-            try:
-                resp = self.session.post(self.URL, json=body, timeout=self.timeout)
-            except requests.RequestException as exc:
-                raise AIError(self.name, f"network error {type(exc).__name__}", kind="network") from None
-            self._record_limits(resp)
-            # The TPM window rolls: a 429 with a short "try again in N s" is waited out.
-            delay = _retry_delay(resp) if resp.status_code == 429 else None
-            if delay is None or delay > 65 or attempt == 2 or not self.wait_429:
-                break
-            self.sleep(delay + 1)
+        try:
+            resp = self.session.post(self.URL, json=body, timeout=self.timeout)
+        except requests.RequestException as exc:
+            raise AIError(self.name, f"network error {type(exc).__name__}", kind="network") from None
+        self._record_limits(resp)   # a 429 is not waited out here: GroqPool moves on to the next model
         ms = int((time.monotonic() - t0) * 1000)
         if resp.status_code != 200:
             kind = {429: "rate_limit", 413: "too_large"}.get(resp.status_code, "http")
@@ -308,7 +301,7 @@ class GroqProvider:
                 kind = "invalid"   # Step 20: the model's answer broke the schema: a bad answer, not an outage
             raise AIError(self.name, f"HTTP {resp.status_code}: {detail}", kind=kind,
                           status=resp.status_code, retry_after=_retry_delay(resp))
-        data = resp.json()
+        data = _answer_body(self.name, resp)
         usage = data.get("usage") or {}
         choice = (data.get("choices") or [{}])[0]
         finish = choice.get("finish_reason")
@@ -421,41 +414,76 @@ class StoryOut:
 DASH_SPACED = re.compile(r"\s+[‒–—―]\s+")
 DASH_ANY = re.compile(r"[‒–—―]")
 CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+NON_LATIN = re.compile(r"[\u0370-\u1fff\u0600-\u06ff]")   # Greek, Cyrillic, Armenian, Hebrew, Arabic...
+STORY_ID = re.compile(r"\s*[Ss]?(\d+)\s*")   # an id in an answer: "S12" or "12"
 WAR_TAGS = ("ukraine_war", "iran_war")
 BROAD_TAG = "politics_conflicts"
 
 
-def clean_summary(text: str) -> str:
-    """One line, no em/en dashes (owner rule for user-facing text), max 300 chars."""
+def one_line(text: str) -> str:
+    """One line with no control characters and no long dashes (owner rule for user-facing text):
+    a spaced dash becomes a comma, any other a hyphen."""
     text = CONTROL.sub(" ", text or "")
     text = DASH_SPACED.sub(", ", text)
     text = DASH_ANY.sub("-", text)
     text = re.sub(r"\s+", " ", text).strip()
-    text = re.sub(r"\s+([,.;:])", r"\1", text)
-    return text[:300].strip()
+    return re.sub(r"\s+([,.;:])", r"\1", text)
+
+
+def clean_summary(text: str) -> str:
+    """A pass-1 summary: one line, max 300 characters."""
+    return one_line(text)[:300].strip()
 
 
 def parse_json_object(text: str, key: str) -> dict:
-    """A JSON object (fences allowed) whose `key` is a list; ValueError otherwise."""
-    text = text.strip()
-    if text.startswith("```"):
-        text = re.sub(r"^```[a-zA-Z]*\s*", "", text)
-        text = re.sub(r"\s*```$", "", text)
-    data = json.loads(text)
+    """A JSON object (a ``` fence allowed) whose `key` is a list; ValueError otherwise. Every AI
+    answer is read with this: pass 1 ("stories"), the editor ("events"), translations ("items");
+    the keyword check reads its object with `strip_fence`."""
+    data = json.loads(strip_fence(text))
     if not isinstance(data, dict) or not isinstance(data.get(key), list):
         raise ValueError(f"JSON has no '{key}' list")
     return data
 
 
-def parse_json(text: str) -> dict:
+def strip_fence(text: str) -> str:
+    """An answer without the ``` fence some models wrap around JSON."""
     text = text.strip()
     if text.startswith("```"):
         text = re.sub(r"^```[a-zA-Z]*\s*", "", text)
         text = re.sub(r"\s*```$", "", text)
-    data = json.loads(text)
-    if not isinstance(data, dict) or not isinstance(data.get("stories"), list):
-        raise ValueError("JSON has no 'stories' list")
-    return data
+    return text
+
+
+def ask_with_retry(provider, prompt: str, schema: dict | None, read: Callable[[str], object], *,
+                   count: Callable, failed: Callable, ok: Callable):
+    """One provider, with one retry on an invalid or empty answer. `count(None)` runs before each
+    call and `count(res)` after an answer came back; `read(text)` turns the answer into the result
+    (raise AIError to reject it); `failed(res, exc)` and `ok(res)` record the outcome. Returns the
+    result, or None when this provider failed (the caller tries the next one)."""
+    for attempt in range(2):
+        res = None
+        count(None)
+        try:
+            res = provider.generate(prompt, schema)
+            count(res)
+            value = read(res.text)
+        except AIError as exc:
+            failed(res, exc)
+            if exc.kind in ("invalid", "empty") and attempt == 0:
+                continue
+            return None
+        ok(res)
+        return value
+    return None
+
+
+def dump_debug(debug_dir, stem: str, prompt: str, text: str) -> None:
+    """AXIOM_DEBUG_DIR: keep a prompt and its answer for reading later."""
+    if not debug_dir:
+        return
+    debug_dir.mkdir(parents=True, exist_ok=True)
+    (debug_dir / f"{stem}_prompt.txt").write_text(prompt, encoding="utf-8")
+    (debug_dir / f"{stem}_answer.json").write_text(text, encoding="utf-8")
 
 
 def validate_stories(data: dict, item_ids: set[int], existing_ids: set[int],
@@ -488,7 +516,7 @@ def validate_stories(data: dict, item_ids: set[int], existing_ids: set[int],
         except (TypeError, ValueError):
             importance = 1
         existing = raw.get("existing_story_id")
-        match = re.fullmatch(r"\s*[Ss]?(\d+)\s*", str(existing)) if existing is not None else None
+        match = STORY_ID.fullmatch(str(existing)) if existing is not None else None
         existing = int(match.group(1)) if match else None
         if existing is not None and existing not in existing_ids:
             existing = None      # unknown id: treat as a new story

@@ -2,18 +2,19 @@
 // it (table feedback) and forwards it to the owner on Telegram with the reader's first name and id.
 // At most 10 a reader in any 24 hours (rolling, like the topic checks). Admin lists the latest 20.
 import { SettingsError } from "./settings.js";
+import { DAY, errorStatement } from "./db.js";
+import { escapeHtml as escHtml } from "./digest.js";
+import { keepLines } from "./i18n.js";
 
 export const FEEDBACK = { max_chars: 1000, per_day: 10, admin_rows: 20 };
-const DAY = 86400;
 
-const escHtml = (s) => String(s ?? "").replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
 const chars = (s) => [...s].length;   // code points, as a reader counts them
 
 // The text to store: one string, trimmed, control characters out (new lines kept), never empty or
 // too long. Throws SettingsError with a code the Mini App shows in the reader's language.
 export function cleanFeedback(raw) {
   if (typeof raw !== "string") throw new SettingsError("feedback_empty");
-  const text = raw.replace(/\r\n?/g, "\n").replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "").replace(/\n{3,}/g, "\n\n").trim();
+  const text = keepLines(raw);
   if (!text) throw new SettingsError("feedback_empty");
   if (chars(text) > FEEDBACK.max_chars) throw new SettingsError("feedback_long", { max: FEEDBACK.max_chars });
   return text;
@@ -35,14 +36,17 @@ export async function sendFeedback(db, tgUser, body, now, io, ownerId) {
     { sql: "SELECT first_name FROM users WHERE id = ?1", params: [tgUser.id] }]);
   if (Number(count?.n ?? 0) >= FEEDBACK.per_day) throw new SettingsError("feedback_limit", { max: FEEDBACK.per_day });
   let forwarded = 0;
+  const writes = [];
   try {
     if (ownerId) {
       await io.send(Number(ownerId), ownerMessage(user, tgUser, text));
       forwarded = 1;
     }
-  } catch { /* stored anyway; Admin shows it as not forwarded */ }
+  } catch (e) {   // stored anyway; Admin shows it as not forwarded. Step 22 (M5): and why, in Errors
+    writes.push(errorStatement(`feedback from user ${tgUser.id} not forwarded: ${e.message}`, now, "feedback"));
+  }
   await db.batch([{ sql: "INSERT INTO feedback (user_id, at, text, forwarded) VALUES (?1, ?2, ?3, ?4)",
-    params: [tgUser.id, now, text, forwarded] }]);
+    params: [tgUser.id, now, text, forwarded] }, ...writes]);
   return { ok: true };
 }
 

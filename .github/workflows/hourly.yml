@@ -53,9 +53,6 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           D1_DATABASE_ID: ${{ secrets.D1_DATABASE_ID }}
           CLOUDFLARE_D1_TOKEN: ${{ secrets.CLOUDFLARE_D1_TOKEN }}
-          GEMINI_MODEL: gemini-3.5-flash-lite
-          GEMINI_FALLBACK_MODEL: gemini-3.1-flash-lite
-          GROQ_MODEL: openai/gpt-oss-120b
         run: python -m job.run --min-gap-minutes "${{ inputs.min_gap_minutes || '20' }}"
       # Step 16: copy the new stories into the staging D1 (no AI). Every 6 hours (the script keeps its
       # own clock in staging); it can never fail the news job. Step 17c: only once staging has its own

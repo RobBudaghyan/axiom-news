@@ -9,15 +9,13 @@ import { signInitData } from "../src/auth.js";
 import { runTick } from "../src/cron.js";
 import { DICTS, t } from "../src/i18n.js";
 import { USER_TABLES, deleteUserStatements } from "../src/account.js";
-import { OWNER, addStory, addUser, fakeD1, mockFetch } from "./helpers.mjs";
+import { OWNER, TOKEN, addStory, addUser, fakeD1, mockFetch, nowS } from "./helpers.mjs";
 
-const TOKEN = "123456:TEST-token-for-unit-tests";
 const SECRET = "s".repeat(40);
 let fetchMock;
 afterEach(() => fetchMock?.restore());
 const env = (binding) => ({ DB: binding, TELEGRAM_BOT_TOKEN: TOKEN, TELEGRAM_WEBHOOK_SECRET: SECRET,
   OWNER_TELEGRAM_ID: String(OWNER), APP_URL: "https://w.test/app/", GEMINI_API_KEY: "k" });
-const nowS = () => Math.floor(Date.now() / 1000);
 const initFor = (id, lang = "en", name = "Ashot") => signInitData({ query_id: "q", user: JSON.stringify({ id, first_name: name, language_code: lang }),
   auth_date: String(nowS()) }, TOKEN);
 async function api(binding, path, id, body, lang = "en") {
@@ -188,8 +186,12 @@ describe("Step 17: protection and confirm steps", () => {
     assert.match(me, /S\.deleted = true/);
     assert.match(me, /tg\.close\(\)/);
     assert.match(src, /function renderView\(animate = false\) \{\n\s+if \(S\.deleted\) return;/);
-    const adm = src.slice(src.indexOf("async function userDeleteAction("), src.indexOf("async function userDeleteAction(") + 700);
-    assert.ok(adm.indexOf("confirmBox(") > 0 && adm.indexOf("confirmBox(") < adm.indexOf('api("/api/admin/user-delete"'));
+    // Admin's Delete user goes through adminCall, which asks (confirmBox) before it calls the API
+    const askFirst = src.slice(src.indexOf("async function adminCall("), src.indexOf("async function adminCall(") + 700);
+    assert.ok(askFirst.indexOf("confirmBox(") > 0 && askFirst.indexOf("confirmBox(") < askFirst.indexOf("api(path, body)"));
+    const adm = src.slice(src.indexOf("function userDeleteAction("), src.indexOf("function userDeleteAction(") + 500);
+    assert.match(adm, /msg: `Delete \$\{name\} and all their data\?/);
+    assert.match(adm, /path: "\/api\/admin\/user-delete"/);
     assert.match(adm, /Delete \$\{name\} and all their data\?/);
     assert.match(src, /x\.owner \? "" : `<button class="link danger user-del"/);
   });

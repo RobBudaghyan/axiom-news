@@ -8,14 +8,12 @@ import { fileURLToPath } from "node:url";
 import worker from "../src/index.js";
 import { signInitData } from "../src/auth.js";
 import { CHECK_SCHEMA, KEYWORDS_INSTRUCTION, MIN_KEYWORDS, checkPrompt, cleanKeywords, validateAnswer } from "../src/custom.js";
-import { OWNER, addUser, fakeD1, mockFetch } from "./helpers.mjs";
+import { OWNER, TOKEN, addUser, fakeD1, mockFetch, nowS } from "./helpers.mjs";
 import { geminiResponse, isGemini, isGroq, promptOf, topicAnswer } from "./fake-ai.mjs";
 
-const TOKEN = "123456:TEST-token-for-unit-tests";
 const A = 701;
 let fetchMock;
 afterEach(() => fetchMock?.restore());
-const nowS = () => Math.floor(Date.now() / 1000);
 const initFor = (id) => signInitData({ query_id: "AAE1", auth_date: String(nowS()), signature: "sig",
   user: JSON.stringify({ id, first_name: `U${id}`, language_code: "en" }) }, TOKEN);
 const env = (binding) => ({ DB: binding, TELEGRAM_BOT_TOKEN: TOKEN, TELEGRAM_WEBHOOK_SECRET: "s".repeat(40),

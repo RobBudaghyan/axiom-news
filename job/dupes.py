@@ -20,9 +20,8 @@ import json
 import math
 import re
 import unicodedata
-from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+from job.config import load_digest_config
 
 STOP = set((
     "the a an and or but of to in on at for from by with as is are was were be been being has have had "
@@ -36,8 +35,7 @@ STOP = set((
 WORD = re.compile(r"[A-Za-z0-9']+")
 
 
-def digest_config() -> dict:
-    return json.loads((ROOT / "config" / "digest.json").read_text(encoding="utf-8"))
+digest_config = load_digest_config
 
 
 def tokens(text: str) -> dict[str, int]:

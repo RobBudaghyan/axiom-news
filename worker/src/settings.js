@@ -1,6 +1,6 @@
 // User settings from the Mini App: validation and the next digest time. Pure functions, no I/O.
-// Limits live in config/digest.json ("settings_limits"). Since Step 5 a user sets only topics,
-// digest times (on the hour, 06:00-23:00, 1 to 5) and pause; Step 9 adds the language. The time zone always follows the
+// Limits live in config/digest.json ("settings_limits"). A user sets topics, digest times (on the
+// hour, 06:00-23:00, 1 to 5) and (Step 9) the language; Pause was removed in Step 16. The time zone always follows the
 // phone (saved on every open, src/api.js); the story count and the format are no longer settings.
 import { CONFIG, FIXED_OFFSETS, nextSlot, parseList } from "./digest.js";
 import { LANGS, effectiveLang, t } from "./i18n.js";
@@ -9,7 +9,7 @@ import { LANGS, effectiveLang, t } from "./i18n.js";
 // (2 = "chosen by hand" existed until Step 5; such a zone is replaced by the phone's on next open.)
 export const TZ_DEFAULT = 0, TZ_AUTO = 1, TZ_MANUAL = 2;
 const KEYS = new Set(["topics", "digest_times", "lang"]);   // Step 16: no "paused" (owner: no Pause)
-const KEEP_DUE_S = 15 * 60;   // a digest already due (waiting for the next 5-min tick) is kept
+const KEEP_DUE_S = 15 * 60;   // a digest already due (waiting for the next minute's tick) is kept
 
 // A refused setting: `code` names the message in config/i18n (errors.<code>), so the Mini App can
 // show it in the user's language; `message` is the English text (Step 9).
@@ -29,22 +29,6 @@ export function allowedTimes(cfg = CONFIG) {
   const out = [];
   for (let m = minutes(L.earliest); m <= minutes(L.latest); m += L.step_minutes) out.push(fromMinutes(m));
   return out;
-}
-
-// Step 5 migration: an older time like "08:30" goes to the nearest allowed hour (a half hour
-// rounds up: 08:30 -> 09:00), clamped to the allowed range; duplicates removed, sorted, at most
-// max_times. Used by scripts/archive/migrate-times.mjs (Step 5).
-export function roundTimes(times, cfg = CONFIG) {
-  const L = cfg.settings_limits;
-  const lo = minutes(L.earliest), hi = minutes(L.latest), step = L.step_minutes;
-  const out = new Set();
-  for (const t of times) {
-    if (typeof t !== "string" || !/^\d{2}:\d{2}$/.test(t)) continue;
-    const m = Math.min(hi, Math.max(lo, Math.floor((minutes(t) + step / 2) / step) * step));
-    out.add(fromMinutes(m));
-  }
-  const list = [...out].sort().slice(0, L.max_times);
-  return list.length ? list : [...cfg.default_times];
 }
 
 // A valid IANA zone name. Building the formatter is also what digest.js does, so the result is
@@ -102,8 +86,8 @@ export function validatePatch(patch, topicTags, cfg = CONFIG, extra = {}) {
 // right after 14:00 does not swallow the 14:00 digest. Otherwise: the first slot after now.
 export function nextDigestAfterChange(before, after, now, cfg = CONFIG) {
   const wasDue = before.next_digest_at != null && before.next_digest_at <= now &&
-    now - before.next_digest_at < KEEP_DUE_S && !before.paused;
-  if (wasDue && !after.paused) return before.next_digest_at;
+    now - before.next_digest_at < KEEP_DUE_S;
+  if (wasDue) return before.next_digest_at;
   const times = parseList(after.digest_times, cfg.default_times);
   return nextSlot(now, after.timezone || cfg.default_timezone, times);
 }

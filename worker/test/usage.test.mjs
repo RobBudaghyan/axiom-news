@@ -114,10 +114,11 @@ describe("checkUsage", () => {
     assert.equal(sent.length, 1);
   });
 
-  test("an alert that failed to send is tried again next hour", async () => {
-    const { binding } = fakeD1();
+  test("an alert that failed to send is tried again next hour, and (Step 22) why it failed is in Errors", async () => {
+    const { binding, sqlite } = fakeD1();
     const db = d1Binding(binding);
     await run(db, answer({ d1: [[4_200_000, 1]] }), NOW, async () => { throw new Error("telegram down"); });
+    assert.match(sqlite.prepare("SELECT message FROM errors").get().message, /usage alert to owner failed: telegram down/);
     const sent = [];
     await run(db, answer({ d1: [[4_300_000, 1]] }), NOW + 3600, async (t) => sent.push(t));
     assert.equal(sent.length, 1);

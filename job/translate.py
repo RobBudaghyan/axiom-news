@@ -3,14 +3,16 @@
 Readers choose a language (users.lang; config/languages.json). Digests are built in the Worker
 with no AI, so the headline and description of every story that could reach a digest are
 translated here, ahead of time, and stored in `story_translations`:
-- languages: only the enabled ones that at least one active (not paused, not blocked) user
+- languages: only the enabled ones that at least one active (not blocked) user
   reads; English needs nothing. No such user: no call at all;
 - stories: the last 24 h, not merged away, passing the editorial bar or the topic path of
   config/digest.json (the same rule as worker/src/digest.js qualifies() with every topic
   followed; tests/fixtures/eligible_cases.json keeps the two in step);
-- batching: one call per language per run (up to translate_batch stories). Step 20: only the strong
-  chain (`plans.translate`: the strongest free Gemini models, then the emergency key within its caps),
-  never Groq; no provider = the stories wait (the Step 10 hold);
+- batching: one batch per provider per language per run (up to translate_batch stories; a whole
+  answer gone wrong is asked once more, then the meaning check and a redo of drifted stories).
+  Step 20: only the strong chain (`plans.translate`: the strongest free Gemini models, then the
+  emergency key within its caps); the Translator leaves out small (Groq) plans, the one place that
+  rule lives. No provider = the stories wait (the Step 10 hold);
 - Step 20 meaning check: a second call reads every translation that passed the code checks back
   into English and compares it with the original (a word in a wrong sense, an invented or missing
   fact); ambiguous news terms (config/glossary.yaml `terms`) must survive the reading back. A
@@ -22,17 +24,13 @@ translated here, ahead of time, and stored in `story_translations`:
 - a row counts only while its `src` equals the story's current English text, so a story the
   editor rewrites is translated again.
 Nothing here can fail the run: errors are logged and the stories are retried next hour. The
-Worker sends a digest in a reader language only if EVERY story in it has a usable translation;
-otherwise the whole digest goes out in English (never mixed).
-
-    venv/Scripts/python -m job.translate --samples 15 --langs ru           Step 9 quality samples (writes nothing)
+Worker holds a story with no usable translation back from that reader (Step 10) and sends the rest
+in the reader's language; only a digest left with no story at all goes out in English.
 """
 from __future__ import annotations
 
-import argparse
 import json
 import re
-import sys
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -41,16 +39,14 @@ from typing import Callable
 import yaml
 
 from job import ai
-from job.config import ROOT, Settings
+from job.config import ROOT, Settings, load_digest_config
+from job.custom import CUSTOM_TAG
 from job.d1 import in_list_statements
 from job.editor import clean_text
 
 TRANSLATE_PROMPT = ROOT / "prompts" / "translate.md"
 LANGUAGES = ROOT / "config" / "languages.json"
 GLOSSARY = ROOT / "config" / "glossary.yaml"
-DIGEST = ROOT / "config" / "digest.json"
-DAY = 86400
-CUSTOM_TAG = re.compile(r"^c\d+$")
 MAX_HEADLINE = 260
 MAX_DESCRIPTION = 600
 
@@ -136,10 +132,6 @@ def meaning_problems(english: str, back: str, same: bool, problem: str, terms: l
         if t.get("back") and not any(b in low for b in t["back"]):
             out.append(f"meaning: '{t['en'][0]}' ({t['sense'].split(',')[0]}) is lost in the translation")
     return out
-
-
-def load_digest_config(path: Path = DIGEST) -> dict:
-    return json.loads(path.read_text(encoding="utf-8"))
 
 
 @dataclass
@@ -342,17 +334,18 @@ class TranslateResult:
 
 class Translator:
     """plans: the job's ProviderPlan list. on_call(provider, ok, n, CallResult|None, error|None, kind)
-    records each AI call (kind = translate_<lang>). dry_run: call the AI and check, write nothing."""
+    records each AI call (kind = translate_<lang>). Small (Groq) plans are left out: translations
+    never use Groq (Step 20)."""
 
     def __init__(self, db, plans, *, settings: Settings | None = None, languages: dict | None = None,
                  glossary: list[dict] | None = None, prompt: TranslatePrompt | None = None,
                  digest_cfg: dict | None = None, topic_tags: list[str] | None = None,
                  on_call: Callable | None = None, log: Callable[[str], None] = print,
-                 debug_dir: str | Path | None = None, dry_run: bool = False, terms: list[dict] | None = None,
+                 debug_dir: str | Path | None = None, terms: list[dict] | None = None,
                  meaning_check: bool = True):
         self.db = db
         self.meaning_check = meaning_check
-        self.plans = plans
+        self.plans = [p for p in plans if not p.small]
         self.s = settings or Settings()
         self.languages = languages or load_languages()
         self.glossary = glossary if glossary is not None else load_glossary()
@@ -363,13 +356,12 @@ class Translator:
         self.on_call = on_call or (lambda *a: None)
         self.log = log
         self.debug_dir = Path(debug_dir) if debug_dir else None
-        self.dry_run = dry_run
 
     # ------------------------------------------------------------ what to do
 
     def reader_languages(self) -> list[str]:
         """Enabled languages, other than English, that at least one active user reads."""
-        rows = self.db.query("SELECT DISTINCT lang FROM users WHERE paused = 0 AND blocked = 0")
+        rows = self.db.query("SELECT DISTINCT lang FROM users WHERE blocked = 0")
         used = {r["lang"] for r in rows}
         return [lang for lang in self.languages["enabled"] if lang != "en" and lang in used]
 
@@ -429,7 +421,7 @@ class Translator:
         for raw in data["items"]:
             if not isinstance(raw, dict):
                 continue
-            m = re.fullmatch(r"\s*[Ss]?(\d+)\s*", str(raw.get("id")))
+            m = ai.STORY_ID.fullmatch(str(raw.get("id")))
             if m and int(m.group(1)) not in out:
                 out[int(m.group(1))] = raw
         return out
@@ -446,42 +438,38 @@ class Translator:
             if not queue:
                 break
             p = plan.provider
-            if p.name == "groq":
-                continue          # Step 20: translations never use Groq (the weaker fallback)
-            size = self.s.translate_paid_batch if plan.paid else self.s.translate_batch
-            chunks = [queue[i:i + size] for i in range(0, len(queue), size)][:1]
+            chunk = queue[:self.s.translate_paid_batch if plan.paid else self.s.translate_batch]
+            answer = self._call(plan, lang, chunk, res, kind)
+            if answer is None:
+                continue              # this provider is down or keeps failing: next provider
+            checked = self._check(lang, chunk, answer, plan.label, now)
+            bad = sum(1 for r in checked if not r[2])
+            if len(chunk) >= 2 and bad * 2 > len(chunk):
+                # A whole answer gone wrong the same way (seen: one answer broke the same rule in 14
+                # of 15 stories, the next answer was fine): ask once more now, with the notes,
+                # rather than leave the batch for an hour.
+                res.notes.append(f"{p.name}: {bad} of {len(chunk)} rejected by the checks, asked again")
+                notes = {r[0]: r[6] for r in checked if not r[2]}
+                again = self._call(plan, lang, [{**s, "retry_note": notes.get(s["id"], s.get("retry_note"))}
+                                                for s in chunk], res, kind)
+                if again is not None:
+                    second = self._check(lang, chunk, again, plan.label, now)
+                    if sum(1 for r in second if r[2]) >= len(chunk) - bad:
+                        checked = second
+            if self.meaning_check:
+                checked = self._meaning_pass(plan, lang, chunk, checked, res, now)
             done: set[int] = set()
-            for chunk in chunks:
-                answer = self._call(plan, lang, chunk, res, kind)
-                if answer is None:
-                    break             # this provider is down or keeps failing: next provider
-                checked = self._check(lang, chunk, answer, plan.label, now)
-                bad = sum(1 for r in checked if not r[2])
-                if len(chunk) >= 2 and bad * 2 > len(chunk):
-                    # A whole answer gone wrong the same way (seen: French with no accents in 14 of
-                    # 15 stories, the next answer was fine): ask once more now, with the notes,
-                    # rather than leave the batch for an hour.
-                    res.notes.append(f"{p.name}: {bad} of {len(chunk)} rejected by the checks, asked again")
-                    notes = {r[0]: r[6] for r in checked if not r[2]}
-                    again = self._call(plan, lang, [{**s, "retry_note": notes.get(s["id"], s.get("retry_note"))}
-                                                    for s in chunk], res, kind)
-                    if again is not None:
-                        second = self._check(lang, chunk, again, plan.label, now)
-                        if sum(1 for r in second if r[2]) >= len(chunk) - bad:
-                            checked = second
-                if self.meaning_check:
-                    checked = self._meaning_pass(plan, lang, chunk, checked, res, now)
-                for r in checked:
-                    if r is None:
-                        continue
-                    done.add(r[0])
-                    rows.append(r)
-                    if r[2]:
-                        res.ok += 1
-                    else:
-                        res.rejected += 1
-                        res.notes.append(f"S{r[0]}: {r[6]}")
-                res.provider = plan.label if res.provider in (None, plan.label) else f"{res.provider}+{plan.label}"
+            for r in checked:
+                if r is None:
+                    continue
+                done.add(r[0])
+                rows.append(r)
+                if r[2]:
+                    res.ok += 1
+                else:
+                    res.rejected += 1
+                    res.notes.append(f"S{r[0]}: {r[6]}")
+            res.provider = plan.label if res.provider in (None, plan.label) else f"{res.provider}+{plan.label}"
             queue = [s for s in queue if s["id"] not in done]
         res.unanswered += len(queue)
         return rows
@@ -519,28 +507,9 @@ class Translator:
         kind = f"backcheck_{lang}"
         plans = self.plans[self.plans.index(start_plan):] if start_plan in self.plans else self.plans
         for plan in plans:
-            p = plan.provider
-            if p.name == "groq":
-                continue
-            for attempt in range(2):
-                out = None
-                res.calls += 1
-                res.check_calls += 1
-                try:
-                    out = p.generate(prompt, self.prompt.check_schema)
-                    res.input_tokens += out.input_tokens or 0
-                    res.output_tokens += out.output_tokens or 0
-                    self._dump(p.name, f"check_{lang}", res.calls, prompt, out.text)
-                    answer = self._parse(p.name, out.text)
-                    if not answer:
-                        raise ai.AIError(p.name, "meaning check: answer has no usable items", kind="invalid")
-                except ai.AIError as exc:
-                    self.on_call(p, False, len(pairs), out, str(exc), kind)
-                    res.notes.append(str(exc)[:300])
-                    if exc.kind in ("invalid", "empty") and attempt == 0:
-                        continue
-                    break
-                self.on_call(p, True, len(pairs), out, None, kind)
+            answer = self._ask(plan, prompt, self.prompt.check_schema, len(pairs), res, kind,
+                               f"check_{lang}", "meaning check")
+            if answer is not None:
                 return answer
         return None
 
@@ -612,38 +581,35 @@ class Translator:
         return out
 
     def _call(self, plan, lang: str, chunk: list[dict], res: LangResult, kind: str) -> dict[int, dict] | None:
-        p = plan.provider
-        prompt = self.render(lang, chunk)
-        for attempt in range(2):
-            if plan.reply_tokens and hasattr(p, "wait_for_tokens"):
-                p.wait_for_tokens(ai.estimate_tokens(prompt) + plan.reply_tokens)
-            out = None
-            res.calls += 1
-            try:
-                out = p.generate(prompt, self.prompt.schema)
-                res.input_tokens += out.input_tokens or 0
-                res.output_tokens += out.output_tokens or 0
-                self._dump(p.name, lang, res.calls, prompt, out.text)
-                answer = self._parse(p.name, out.text)
-                if not answer:
-                    raise ai.AIError(p.name, "translate: answer has no usable items", kind="invalid")
-            except ai.AIError as exc:
-                self.on_call(p, False, len(chunk), out, str(exc), kind)
-                res.notes.append(str(exc)[:300])
-                if exc.kind in ("invalid", "empty") and attempt == 0:
-                    continue
-                return None
-            self.on_call(p, True, len(chunk), out, None, kind)
-            return answer
-        return None
+        return self._ask(plan, self.render(lang, chunk), self.prompt.schema, len(chunk), res, kind, lang, "translate")
 
-    def _dump(self, provider: str, lang: str, n, prompt: str, text: str) -> None:
-        if not self.debug_dir:
-            return
-        self.debug_dir.mkdir(parents=True, exist_ok=True)
-        stem = f"{int(time.time())}_translate_{lang}_{provider}_{n}"
-        (self.debug_dir / f"{stem}_prompt.txt").write_text(prompt, encoding="utf-8")
-        (self.debug_dir / f"{stem}_answer.json").write_text(text, encoding="utf-8")
+    def _ask(self, plan, prompt: str, schema: dict, n: int, res: LangResult, kind: str, dump_tag: str,
+             what: str) -> dict[int, dict] | None:
+        """One provider (ai.ask_with_retry): a translation (what='translate') or a meaning check."""
+        p = plan.provider
+
+        def read(text: str):
+            answer = self._parse(p.name, text)
+            if not answer:
+                raise ai.AIError(p.name, f"{what}: answer has no usable items", kind="invalid")
+            return answer
+
+        def count(out):
+            if out is None:
+                res.calls += 1
+                res.check_calls += what == "meaning check"
+                return
+            res.input_tokens += out.input_tokens or 0
+            res.output_tokens += out.output_tokens or 0
+            ai.dump_debug(self.debug_dir, f"{int(time.time())}_translate_{dump_tag}_{p.name}_{res.calls}",
+                          prompt, out.text)
+
+        def failed(out, exc):
+            self.on_call(p, False, n, out, str(exc), kind)
+            res.notes.append(str(exc)[:300])
+
+        return ai.ask_with_retry(p, prompt, schema, read, count=count, failed=failed,
+                                 ok=lambda out: self.on_call(p, True, n, out, None, kind))
 
     # ------------------------------------------------------------ the run
 
@@ -665,7 +631,7 @@ class Translator:
                 continue
             batch = todo[:self.s.translate_batch]
             rows = self.translate(lang, batch, now, res)
-            if rows and not self.dry_run:
+            if rows:
                 self.db.batch([(UPSERT_SQL, list(r)) for r in rows])
             if res.unanswered or res.rejected or len(todo) > len(batch):
                 left = True
@@ -678,65 +644,3 @@ class Translator:
         todo_any = any(r.todo for r in out.langs.values())
         out.status = "skipped" if not todo_any else ("partial" if left and answered else "failed" if left else "ok")
         return out
-
-
-# ---------------------------------------------------------------- Step 9 quality samples
-
-def main(argv: list[str] | None = None) -> int:
-    for stream in (sys.stdout, sys.stderr):
-        stream.reconfigure(encoding="utf-8", errors="replace")
-    parser = argparse.ArgumentParser(description="Translate real recent digest stories (writes nothing to D1).")
-    parser.add_argument("--samples", type=int, default=15, help="how many of the owner's most recent digest stories")
-    parser.add_argument("--langs", default="ru")
-    parser.add_argument("--out", default=str(ROOT / "reports" / "data" / "step-09-samples.json"))
-    parser.add_argument("--debug-dir", default=None)
-    args = parser.parse_args(argv)
-    from job.config import load_env
-    from job.run import build_from_env
-    settings = Settings()
-    env = load_env()
-    db, plans = build_from_env(env, settings)
-    calls: list[dict] = []
-
-    def on_call(p, ok, n, res, error, kind):
-        calls.append({"kind": kind, "provider": p.name, "model": p.model, "ok": ok, "items": n,
-                      "input_tokens": res.input_tokens if res else None,
-                      "output_tokens": res.output_tokens if res else None, "error": error})
-
-    owner = int(env["OWNER_TELEGRAM_ID"])
-    stories = db.query(
-        "SELECT s.id, s.summary, s.headline, s.description, s.emojis, s.best_source, s.best_url, s.topics, "
-        "s.main_topic, s.final_score, x.sent_at FROM sent x JOIN stories s ON s.id = x.story_id "
-        "WHERE x.user_id = ? AND s.merged_into IS NULL ORDER BY x.sent_at DESC, s.id DESC LIMIT ?",
-        [owner, args.samples])
-    tr = Translator(db, plans, settings=settings, on_call=on_call, debug_dir=args.debug_dir, dry_run=True)
-    out = {"made_at": int(time.time()), "stories": stories, "langs": {}, "calls": calls}
-    for lang in [x.strip() for x in args.langs.split(",") if x.strip()]:
-        res = LangResult()
-        rows = tr.translate(lang, [{**s, "retry_note": None} for s in stories], int(time.time()), res)
-        first = {str(r[0]): {"ok": r[2], "headline": r[3], "description": r[4], "note": r[6], "provider": r[7]}
-                 for r in rows}
-        print(f"{lang}: {res.ok} ok, {res.rejected} rejected, {res.unanswered} unanswered, {res.calls} calls, "
-              f"tokens in {res.input_tokens} out {res.output_tokens}, via {res.provider}")
-        for n in res.notes:
-            print(f"  note: {n}")
-        # What the next hour does: the rejected stories again, each with its rejection note.
-        again = [{**s, "retry_note": first[str(s["id"])]["note"]} for s in stories
-                 if str(s["id"]) in first and not first[str(s["id"])]["ok"]]
-        retry = LangResult()
-        if again:
-            for r in tr.translate(lang, again, int(time.time()), retry):
-                first[str(r[0])] = {**first[str(r[0])], "retry_ok": r[2], "retry_headline": r[3],
-                                    "retry_description": r[4], "retry_note": r[6]}
-            print(f"  next hour's retry: {retry.ok} ok, {retry.rejected} rejected, {retry.calls} calls, "
-                  f"tokens in {retry.input_tokens} out {retry.output_tokens}")
-            for n in retry.notes:
-                print(f"    note: {n}")
-        out["langs"][lang] = {"result": res.__dict__, "retry": retry.__dict__, "rows": first}
-    Path(args.out).write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
-    print(f"written: {args.out}")
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

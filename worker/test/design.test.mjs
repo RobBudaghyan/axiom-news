@@ -162,10 +162,9 @@ describe("how a digest is sent (Step 14: no Settings button)", () => {
   const APP = "https://w.test/app/";
   const plan = (lang) => planDigest(user(lang), [], TOPICS, yerevan(20, 5), CONFIG, { lang });
 
-  test("digestExtra: the rich kind only, never a button, in every language, with or without the app's address", () => {
+  test("digestExtra: the rich kind only, never a button, in every language, and no button", () => {
     for (const lang of LANG_CODES) {
-      assert.deepEqual(digestExtra(plan(lang), APP), { kind: "rich" });
-      assert.deepEqual(digestExtra(plan(lang), undefined), { kind: "rich" });
+      assert.deepEqual(digestExtra(plan(lang)), { kind: "rich" });
     }
   });
 
@@ -181,7 +180,7 @@ describe("how a digest is sent (Step 14: no Settings button)", () => {
 
   test("sendDigestMessage: rich goes to sendRichMessage (no automatic links), html to sendMessage (previews off)", async () => {
     fetchMock = mockFetch(() => ({ status: 200, body: { ok: true, result: { message_id: 1 } } }));
-    const extra = digestExtra(plan("en"), APP);
+    const extra = digestExtra(plan("en"));
     await sendDigestMessage("T", 7, "<p>x</p>", extra);
     await sendDigestMessage("T", 7, "<b>x</b>", { ...extra, kind: "html" });
     const [rich, html] = fetchMock.calls;

@@ -3,8 +3,8 @@
     venv/Scripts/python -m job.run
 
 Steps: sync topics -> fetch feeds -> hold new items in memory -> expire pending items
-older than 24 h -> AI pass over every pending and held item (Gemini, then Groq for whatever is
-left) -> write stories and each held item once, in its final state -> daily prune -> log the run.
+older than `pending_max_age_h` (3 h) -> AI pass over every pending and held item (free Gemini,
+then Groq for whatever is left) -> write stories and each held item once, in its final state -> daily prune -> log the run.
 Step 17c: a story item is written once (no 'pending' insert and later update); a not-news item
 leaves only its URL hash in `items_seen`. Items whose AI call failed are stored as 'pending' and
 retried next run (docs/ARCHITECTURE.md section 7).
@@ -55,12 +55,13 @@ class ProviderPlan:
     budget_tokens: int      # max estimated prompt tokens per call
     existing_max: int       # existing stories shown per call
     max_chunks: int         # max calls per run
-    reply_tokens: int = 0   # reserved reply size, for tokens-per-minute pacing (Groq)
     label: str = ""         # name used in job_runs.provider (default: provider name)
     paid: bool = False      # Step 20: the emergency key; gets only work every free option failed on
+    small: bool = False     # Groq: smaller batches, never translations (set from the provider by default)
 
     def __post_init__(self):
         self.label = self.label or self.provider.name
+        self.small = self.small or self.provider.name == "groq"   # the one place a provider name decides
 
 
 @dataclass
@@ -101,7 +102,6 @@ class RunStats:
 
 
 WORD = re.compile(r"[a-z]{4,}")
-NON_LATIN = re.compile(r"[Ͱ-῿؀-ۿ]")   # Greek, Cyrillic, Armenian, Hebrew, Arabic...
 STOPWORDS = {"that", "this", "with", "from", "have", "were", "been", "will", "into", "over", "after",
              "about", "their", "they", "them", "than", "what", "when", "which", "said", "says",
              "also", "more", "most", "amid", "could", "would", "news", "live", "latest", "update"}
@@ -116,7 +116,7 @@ def relevance(item: dict, summary: str) -> int:
     2 = an English title with no word in common: probably put in the story by mistake
     (seen in Step 2: a DraftKings article inside a Zaporizhzhia strike story)."""
     title = f"{item['title']} {item.get('snippet') or ''}"
-    if NON_LATIN.search(item["title"]):
+    if ai.NON_LATIN.search(item["title"]):
         return 1
     return 0 if _stems(title) & _stems(summary) else 2
 
@@ -135,16 +135,19 @@ def best_item(items: list[dict], summary: str | None = None) -> dict:
 
 class PlanList(list):
     """Step 20: the provider chain for pass 1, the editor and keywords (the list itself), plus the
-    strong chain for translations (`translate`, never Groq), the emergency key's SpendGuard and the
-    run's retry budget. Plain lists still work where only the main chain is needed (tests)."""
+    strong chain for translations (`translate`; the Translator leaves out small plans). Plain lists
+    still work where only the main chain is needed (tests)."""
 
-    def __init__(self, plans=(), translate=None, spend=None, budget=None, forced="", free_key=None):
+    def __init__(self, plans=(), translate=None, free_key=None):
         super().__init__(plans)
-        self.translate = translate if translate is not None else [p for p in plans if p.provider.name != "groq"]
-        self.spend = spend
-        self.budget = budget
-        self.forced = forced
+        self.translate = list(translate if translate is not None else plans)
         self.free_key = free_key   # Step 21: the main Gemini key's state, written to meta.main_key each run
+
+
+def meta_upsert(key: str, value) -> tuple[str, list]:
+    """One `meta` row (key -> compact JSON), inserted or replaced."""
+    return ("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            [key, json.dumps(value, separators=(",", ":"), ensure_ascii=False)])
 
 
 def degraded_order(items: list[dict], followed: set[str], source_topics: dict[str, list[str]]) -> list[dict]:
@@ -288,8 +291,7 @@ class Job:
         """Pending items in D1 (earlier runs' failures) and this run's held items."""
         rows = self.db.query(
             "SELECT id, source_name, tier, url, title, snippet, published_at, fetched_at, headline_only, "
-            "source_key, hint_topic FROM items "
-            "WHERE status = 'pending' ORDER BY coalesce(published_at, fetched_at), id")
+            "source_key, hint_topic FROM items WHERE status = 'pending'")
         rows += [{c: h[c] for c in PENDING_COLUMNS} for h in self.held.values()]
         rows.sort(key=lambda r: (r["published_at"] if r["published_at"] is not None else r["fetched_at"], r["id"]))
         return rows
@@ -332,7 +334,8 @@ class Job:
             if n_plan > 0:
                 queue = degraded_order(queue, self.followed_topics(), self.source_topics())
             p = plan.provider
-            fixed = ai.estimate_tokens(self.render([], self.load_existing(now, plan.existing_max), now))
+            existing = self.load_existing(now, plan.existing_max)
+            fixed = ai.estimate_tokens(self.render([], existing, now))
             work = [(c, False) for c in ai.make_chunks(queue, plan.budget_tokens, fixed)]
             leftover: list[dict] = []
             calls = 0
@@ -341,10 +344,9 @@ class Job:
                 if calls >= plan.max_chunks or self.clock() - self.t_start > self.s.pass1_budget_s:
                     leftover.extend(chunk)      # out of calls or time: not a failure
                     continue
-                existing = self.load_existing(now, plan.existing_max)
+                if calls:   # the stories the last answer made are "existing" for the next chunk
+                    existing = self.load_existing(now, plan.existing_max)
                 prompt = self.render(chunk, existing, now)
-                if plan.reply_tokens and hasattr(p, "wait_for_tokens"):
-                    p.wait_for_tokens(ai.estimate_tokens(prompt) + plan.reply_tokens)
                 calls += 1
                 res = None
                 try:
@@ -398,7 +400,8 @@ class Job:
                         tags.update(json.loads(r["topics"] or "[]"))
                     except (TypeError, ValueError):
                         pass
-            except Exception:
+            except Exception as exc:   # Step 22 (M5): the fallback is logged, not silent
+                self.log(f"followed topics not read ({type(exc).__name__}: {exc}); all main topics count as followed")
                 tags.update(self.main_order)
             self.followed = tags
         return self.followed
@@ -412,7 +415,7 @@ class Job:
         Lesson 2: an answer that covers none of the items, or puts almost everything in
         not-news, is a failed answer, not "no news"."""
         try:
-            data = ai.parse_json(text)
+            data = ai.parse_json_object(text, "stories")
         except ValueError as exc:
             raise ai.AIError(provider, f"invalid JSON: {exc}", kind="invalid") from None
         chunk_ids = {i["id"] for i in chunk}
@@ -430,22 +433,22 @@ class Job:
         return stories, not_news, [i for i in chunk if i["id"] not in covered]
 
     def _debug_dump(self, provider: str, n: int, prompt: str, text: str) -> None:
-        if not self.debug_dir:
-            return
-        self.debug_dir.mkdir(parents=True, exist_ok=True)
-        stem = f"{int(self.clock())}_{provider}_{n}"
-        (self.debug_dir / f"{stem}_prompt.txt").write_text(prompt, encoding="utf-8")
-        (self.debug_dir / f"{stem}_answer.json").write_text(text, encoding="utf-8")
+        ai.dump_debug(self.debug_dir, f"{int(self.clock())}_{provider}_{n}", prompt, text)
 
     def _log_call(self, p, ok, n_items, res: ai.CallResult | None, error: str | None,
                   kind: str = "batch") -> None:
+        for model, exc in getattr(p, "last_attempts", None) or []:   # Step 22 (M6): each Groq request
+            self.calls_log.append((int(self.clock()), p.name, model, 0, n_items, None, None, None,
+                                   str(exc)[:500], kind, exc.status))
+        if hasattr(p, "last_attempts"):
+            p.last_attempts = []             # logged once, even if the caller logs again
         m = HTTP_CODE.search(error or "")   # Step 13: the guard counts 429s by this code
         self.calls_log.append((int(self.clock()), p.name, p.model, 1 if ok else 0, n_items,
                                res.input_tokens if res else None, res.output_tokens if res else None,
                                res.ms if res else None, (error or "")[:500] or None, kind,
                                int(m.group(1)) if m else None))
         # Step 20: every paid call that cost money goes to ai_spend, with why the free options failed
-        usd = getattr(p, "last_cost", None) if p.name == "gemini_paid" else None
+        usd = getattr(p, "last_cost", None)   # only the emergency key has it
         if usd:
             self.spend_log.append((int(self.clock()), "job", p.model, kind,
                                    res.input_tokens if res else None, res.output_tokens if res else None,
@@ -462,48 +465,13 @@ class Job:
             else:
                 new_stories.append(s)
 
-        inserts = []
-        for s in new_stories:
-            items = [by_id[i] for i in s.item_ids]
-            summary = custom.spell_names(s.summary or ai.clean_summary(best_item(items)["title"]))
-            best = best_item(items, summary)
-            # Step 14: a custom tag only with one of its keywords in the summary (job/custom.py)
-            tags = self.rule.tags(list(s.topics), summary)
-            inserts.append((
-                "INSERT INTO stories (summary, topics, importance, best_url, best_source, best_tier, "
-                "best_published_at, source_count, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?) "
-                "RETURNING id",
-                [summary, json.dumps(tags), s.importance, best["url"], best["source_name"],
-                 best["tier"], best["published_at"], len(items), now, now]))
+        inserts = [self._insert_statement(s, [by_id[i] for i in s.item_ids], now) for s in new_stories]
         merge_stmts, item_updates = [], []
         old_items = self.old_best_items(merges, existing_by_id)
         for story_id, outs in merges.items():
-            old = existing_by_id[story_id]
             items = [by_id[i] for o in outs for i in o.item_ids]
-            tags = set(json.loads(old["topics"])) | {t for o in outs for t in o.topics}
-            summary = custom.spell_names(next((o.summary for o in outs if o.summary), old["summary"]))
-            # Step 14: the new summary or the story's current headline and description
-            tags = set(self.rule.tags(sorted(tags), "\n".join(
-                [summary, old.get("headline") or "", old.get("description") or ""])))
-            importance = max([old["importance"], *(o.importance for o in outs)])
-            cand = best_item(items, summary)
-            # The old link is scored like a new one (Step 7): an English title that matches the
-            # summary beats a Russian/Armenian one, so a later English article can take over.
-            old_rel = relevance(old_items[story_id], summary) if story_id in old_items else 0
-            old_key = (old_rel, old["best_tier"], old["best_published_at"] if old["best_published_at"] is not None
-                       else float("inf"))
-            if link_key(cand, summary)[:3] < old_key:
-                url, source, tier, pub = cand["url"], cand["source_name"], cand["tier"], cand["published_at"]
-            else:
-                url, source, tier, pub = (old["best_url"], old["best_source"], old["best_tier"],
-                                          old["best_published_at"])
-            # A new core fact (new summary) makes the editor's headline stale: edit it again.
-            merge_stmts.append((
-                "UPDATE stories SET summary=?, topics=?, importance=?, best_url=?, best_source=?, "
-                "best_tier=?, best_published_at=?, source_count=source_count+?, updated_at=?, "
-                "edited_at = CASE WHEN ? THEN NULL ELSE edited_at END WHERE id=?",
-                [summary, json.dumps([t for t in self.topic_order if t in tags]), importance, url,
-                 source, tier, pub, len(items), now, 1 if summary != old["summary"] else 0, story_id]))
+            merge_stmts.append(self._merge_statement(existing_by_id[story_id], outs, items,
+                                                     old_items.get(story_id), now))
             item_updates.append((story_id, [i["id"] for i in items]))
 
         results = self.db.batch(inserts + merge_stmts)
@@ -512,8 +480,55 @@ class Job:
 
         placed = {i for _, ids in item_updates for i in ids}
         dropped = [i for i in by_id if i not in placed]
-        # Step 17c: held items are written once, in their final state; items already in D1
-        # (pending from an earlier run) are updated as before.
+        self.db.batch(self._item_statements(item_updates, dropped, now))
+        stats.stories_created += len(new_stories)
+        stats.stories_merged += len(merges)
+        stats.items_dropped += len(dropped)
+        stats.items_unaccounted += sum(1 for i in dropped if i not in not_news)
+
+    def _insert_statement(self, s: ai.StoryOut, items: list[dict], now: int) -> tuple[str, list]:
+        """A new story from one answer story."""
+        summary = custom.spell_names(s.summary or ai.clean_summary(best_item(items)["title"]))
+        best = best_item(items, summary)
+        # Step 14: a custom tag only with one of its keywords in the summary (job/custom.py)
+        tags = self.rule.tags(list(s.topics), summary)
+        return ("INSERT INTO stories (summary, topics, importance, best_url, best_source, best_tier, "
+                "best_published_at, source_count, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?) "
+                "RETURNING id",
+                [summary, json.dumps(tags), s.importance, best["url"], best["source_name"],
+                 best["tier"], best["published_at"], len(items), now, now])
+
+    def _merge_statement(self, old: dict, outs: list[ai.StoryOut], items: list[dict], old_item: dict | None,
+                         now: int) -> tuple[str, list]:
+        """An existing story gains items: summary, tags, importance and maybe a better link."""
+        tags = set(json.loads(old["topics"])) | {t for o in outs for t in o.topics}
+        summary = custom.spell_names(next((o.summary for o in outs if o.summary), old["summary"]))
+        # Step 14: the new summary or the story's current headline and description
+        tags = set(self.rule.tags(sorted(tags), "\n".join(
+            [summary, old.get("headline") or "", old.get("description") or ""])))
+        importance = max([old["importance"], *(o.importance for o in outs)])
+        cand = best_item(items, summary)
+        # The old link is scored like a new one (Step 7): an English title that matches the
+        # summary beats a Russian/Armenian one, so a later English article can take over.
+        old_rel = relevance(old_item, summary) if old_item is not None else 0
+        old_key = (old_rel, old["best_tier"], old["best_published_at"] if old["best_published_at"] is not None
+                   else float("inf"))
+        if link_key(cand, summary)[:3] < old_key:
+            url, source, tier, pub = cand["url"], cand["source_name"], cand["tier"], cand["published_at"]
+        else:
+            url, source, tier, pub = (old["best_url"], old["best_source"], old["best_tier"],
+                                      old["best_published_at"])
+        # A new core fact (new summary) makes the editor's headline stale: edit it again.
+        return ("UPDATE stories SET summary=?, topics=?, importance=?, best_url=?, best_source=?, "
+                "best_tier=?, best_published_at=?, source_count=source_count+?, updated_at=?, "
+                "edited_at = CASE WHEN ? THEN NULL ELSE edited_at END WHERE id=?",
+                [summary, json.dumps([t for t in self.topic_order if t in tags]), importance, url,
+                 source, tier, pub, len(items), now, 1 if summary != old["summary"] else 0, old["id"]])
+
+    def _item_statements(self, item_updates: list[tuple[int, list[int]]], dropped: list[int],
+                         now: int) -> list[tuple[str, list]]:
+        """Step 17c: held items are written once, in their final state; items already in D1
+        (pending from an earlier run) are updated as before. A dropped held item leaves its hash."""
         stmts, new_rows = [], []
         for story_id, ids in item_updates:
             stored = []
@@ -533,11 +548,7 @@ class Job:
         gone_ids = {h["id"] for h in gone}
         stmts += in_list_statements("UPDATE items SET status='dropped' WHERE id IN ({qs})",
                                     [i for i in dropped if i not in gone_ids])
-        self.db.batch(stmts)
-        stats.stories_created += len(new_stories)
-        stats.stories_merged += len(merges)
-        stats.items_dropped += len(dropped)
-        stats.items_unaccounted += sum(1 for i in dropped if i not in not_news)
+        return stmts
 
     def old_best_items(self, merges: dict, existing_by_id: dict) -> dict[int, dict]:
         """Title and snippet of the current best link of each story that gains items, looked up
@@ -585,11 +596,11 @@ class Job:
         English meanwhile."""
         tr = translate.Translator(
             self.db, getattr(self.plans, "translate", self.plans), settings=self.s, topic_tags=self.topic_order,
-            log=self.log, digest_cfg=self.merged_digest_cfg(),
+            log=self.log, digest_cfg=self.digest_rules(),
             on_call=lambda p, ok, n, res, err, kind: self._log_call(p, ok, n, res, err, kind=kind),
             debug_dir=self.debug_dir)
         try:
-            res = tr.run(now, getattr(self, "eligible_rows", None))
+            res = tr.run(now, self.eligible_rows)
         except Exception as exc:
             res = translate.TranslateResult(status="failed", errors=[f"translate: {type(exc).__name__}: {exc}"])
         stats.input_tokens += res.input_tokens
@@ -605,10 +616,9 @@ class Job:
             self.custom_cfg = custom.load_config()
         return self.custom_cfg
 
-    def merged_digest_cfg(self) -> dict:
+    def digest_rules(self) -> dict:
         """config/digest.json for translate's eligibility and link resolution (the same rule as the
-        Worker's digest). Step 13 fixes: custom topics have no boost cap; the rule in
-        translate.ELIGIBLE_SQL / qualifies() uses their topic score as it is."""
+        Worker's digest; custom topics use their topic score as it is, no boost cap)."""
         return dict(self.digest_cfg or translate.load_digest_config())
 
     def load_custom(self, stats: RunStats) -> None:
@@ -663,7 +673,7 @@ class Job:
 
     def run_resolve_links(self, now: int, stats: RunStats) -> None:
         try:
-            cfg = self.merged_digest_cfg()
+            cfg = self.digest_rules()
             rows = self.db.query(translate.ELIGIBLE_SQL, translate.eligible_params(now, cfg, self.topic_order))
             self.eligible_rows = rows   # Step 17: the translation step reuses them (one read a run, not two)
             res = custom.resolve_links(self.db, [int(r["id"]) for r in rows], cfg=self._custom_cfg(),
@@ -736,6 +746,7 @@ class Job:
         now = int(t0)
         stats = RunStats()
         self.held, self.held_hashes, self.next_id = {}, set(), None
+        self.eligible_rows = None   # set by the link step, reused by translations
         run_id = self.db.query("INSERT INTO job_runs (started_at, status) VALUES (?, 'running') "
                                "RETURNING id", [now])[0]["id"]
         status, error = "error", None
@@ -753,10 +764,7 @@ class Job:
             entries = candidates(results, since)
             stats.items_fetched = len(entries)
             stats.items_new = self.store_new(entries, now)
-            stats.cap_cut = dict(self.cap_cut)
-            for key, n in self.cap_cut.items():   # shown nowhere yet; kept for tuning the caps
-                if key in self.feed_health["feeds"]:
-                    self.feed_health["feeds"][key]["cut"] = n
+            stats.cap_cut = dict(self.cap_cut)   # in the run log only (the summary's "cap cut" line)
             if self.custom_enabled:
                 self.run_custom_search(now, stats)
             stats.items_expired = self.expire_old_pending(now)
@@ -766,13 +774,9 @@ class Job:
             self.flush_held()
             stats.items_left_pending = len(left)
             for plan in self.plans:   # Step 20: what the Groq pool did (busy, bad answers, models out)
-                ev = getattr(plan.provider, "events", None)
-                if ev:
-                    counts: dict[str, int] = {}
-                    for e in ev:
-                        k = e if "out for the run" in e else e.split(" ")[0] + " " + e.split(": ", 1)[1].split(" ")[0]
-                        counts[k] = counts.get(k, 0) + 1
-                    stats.ai_errors.append("groq pool: " + "; ".join(f"{k} x{n}" for k, n in counts.items())[:600])
+                line = plan.provider.summary() if isinstance(plan.provider, chain.GroqPool) else ""
+                if line:
+                    stats.ai_errors.append(line)
             stats.ai_calls = len(self.calls_log)
             try:   # a grouping failure must not fail the run; digests then just skip dedupe
                 regrouped = dupes.update_groups(self.db, now)
@@ -837,13 +841,9 @@ class Job:
         free_key = getattr(self.plans, "free_key", None)
         if free_key is not None:
             # Step 21: the Worker alerts the owner when the main key is refused (402 for 6 days went unnoticed)
-            stmts.append(("INSERT INTO meta (key, value) VALUES ('main_key', ?) "
-                          "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                          [json.dumps({"dead": free_key.dead, "at": int(self.clock())}, separators=(",", ":"))]))
+            stmts.append(meta_upsert("main_key", {"dead": free_key.dead, "at": int(self.clock())}))
         if self.feed_health is not None:
-            stmts.append(("INSERT INTO meta (key, value) VALUES ('feed_health', ?) "
-                          "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                          [json.dumps(self.feed_health, separators=(",", ":"), ensure_ascii=False)]))
+            stmts.append(meta_upsert("feed_health", self.feed_health))
         stmts += insert_statements(
             "ai_calls", ("at", "provider", "model", "ok", "items", "input_tokens", "output_tokens", "ms",
                          "error", "kind", "code", "run_id"),
@@ -857,10 +857,7 @@ class Job:
                                    + [(now, "custom", e[:1000]) for e in stats.custom_errors])
         if stats.guard is not None:
             # the Worker shows it in Admin and alerts the owner once a day when level > 0
-            g = {**stats.guard, "translate_delayed": stats.translate_delayed}
-            stmts.append(("INSERT INTO meta (key, value) VALUES ('ai_guard', ?) "
-                          "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                          [json.dumps(g, separators=(",", ":"), ensure_ascii=False)]))
+            stmts.append(meta_upsert("ai_guard", {**stats.guard, "translate_delayed": stats.translate_delayed}))
         try:
             self.db.batch(stmts)
         except Exception as exc:  # never hide the original error behind a logging failure
@@ -948,26 +945,20 @@ def build_from_env(env: dict[str, str], settings: Settings, budget_cfg: dict | N
         return ai.GeminiProvider(env["GEMINI_API_KEY"], model, retry_delays=delays, budget=budget, key=free_key,
                                  session=ForcedFailSession(503) if failing else None)
 
-    models = list(ch.get("gemini_free") or ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"])
-    if env.get("GEMINI_MODEL"):           # the workflow may pin the first two (as before Step 20)
-        models[0] = env["GEMINI_MODEL"]
-    if env.get("GEMINI_FALLBACK_MODEL") and len(models) > 1:
-        models[1] = env["GEMINI_FALLBACK_MODEL"]
-    models = list(dict.fromkeys(models))
-    plans = PlanList(forced=",".join(k for k, v in force.items() if v))
+    models = list(dict.fromkeys(ch.get("gemini_free") or ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]))
+    plans = PlanList()
     for i, m in enumerate(models):
         plans.append(ProviderPlan(gemini(m, force["gemini503"]), settings.gemini_max_input_tokens,
                                   settings.existing_max, max_chunks=4, label="gemini" if i == 0 else "gemini-fallback"))
-    groq_models = list(ch.get("groq") or [env.get("GROQ_MODEL") or "openai/gpt-oss-120b"])
+    groq_models = list(ch.get("groq") or ["openai/gpt-oss-120b"])
     pool = chain.GroqPool([ai.GroqProvider(env["GROQ_API_KEY"], m, max_output_tokens=settings.groq_reply_tokens,
-                                           wait_429=False, session=ForcedFailSession(503) if force["groq503"] else None)
+                                           session=ForcedFailSession(503) if force["groq503"] else None)
                            for m in groq_models])
     plans.append(ProviderPlan(pool, settings.groq_chunk_tokens, settings.groq_existing_max,
-                              max_chunks=settings.groq_max_chunks_per_run, reply_tokens=settings.groq_reply_tokens))
+                              max_chunks=settings.groq_max_chunks_per_run))
     translate_plans = [ProviderPlan(gemini(m, force["translate503"]), settings.gemini_max_input_tokens,
                                     settings.existing_max, max_chunks=1, label=m)
                        for m in ch.get("translate_free") or ["gemini-3.8-flash"]]
-    spend = None
     if env.get("GEMINI_EMERGENCY_API_KEY") and em and not force["nopaid"]:
         spend = chain.SpendGuard.load(db, em, now)
         paid_key = ai.KeyState("paid")
@@ -975,7 +966,7 @@ def build_from_env(env: dict[str, str], settings: Settings, budget_cfg: dict | N
         # cap so the translations keep the rest of the day's money
         plans.append(ProviderPlan(chain.EmergencyProvider(env["GEMINI_EMERGENCY_API_KEY"], em["model"], spend, key=paid_key,
                                                           day_cap=em.get("editor_cap_usd")),
-                                  settings.emergency_chunk_tokens, settings.existing_max,
+                                  settings.gemini_max_input_tokens, settings.existing_max,
                                   max_chunks=settings.emergency_max_chunks, label="emergency", paid=True))
         for m in em.get("translate_models") or [em["model"]]:
             translate_plans.append(ProviderPlan(chain.EmergencyProvider(env["GEMINI_EMERGENCY_API_KEY"], m, spend, key=paid_key),
@@ -983,8 +974,6 @@ def build_from_env(env: dict[str, str], settings: Settings, budget_cfg: dict | N
                                                 label=f"emergency:{m}", paid=True))
     plans.translate = translate_plans
     plans.free_key = free_key
-    plans.spend = spend
-    plans.budget = budget
     return db, plans
 
 
@@ -1016,6 +1005,9 @@ def main(argv: list[str] | None = None) -> int:
     try:
         Job(db, plans, settings=settings, debug_dir=load_env().get("AXIOM_DEBUG_DIR")).run()
     except Exception:
+        # Step 22 (M4): Job.run logs its own errors, but one in the constructor (topics, sources, the
+        # prompt) or in the first job_runs insert ended the run with no message at all
+        print(traceback.format_exc(), file=sys.stderr)
         return 1
     return 0
 

@@ -15,6 +15,7 @@ export async function dispatchJob(env) {
         "content-type": "application/json",
       },
       body: JSON.stringify({ ref: env.GITHUB_REF || "main", inputs: { min_gap_minutes: "20" } }),
+      signal: AbortSignal.timeout(10000),   // Step 22: never hang the hourly tick
     });
   } catch (e) {
     return { ok: false, problem: `could not start the hourly job (network error: ${e.message})` };

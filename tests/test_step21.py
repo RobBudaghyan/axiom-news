@@ -13,7 +13,6 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from job import ai, translate  # noqa: E402
-from job.config import Settings  # noqa: E402
 from job.run import PlanList  # noqa: E402
 from tests.helpers import Clock, FakeProvider, entry, grouping_responder, new_db  # noqa: E402
 from tests.test_step20 import FEEDS, job_with, plan  # noqa: E402
@@ -51,13 +50,6 @@ class MainKeyState(unittest.TestCase):
     def test_tests_without_a_key_state_write_nothing(self):
         self.run_with(None)
         self.assertIsNone(main_key(self.db))
-
-
-class Settings21(unittest.TestCase):
-    def test_groq_share_and_expiry(self):
-        s = Settings()
-        self.assertEqual(s.groq_max_chunks_per_run, 2)       # ~11k of Groq's ~25k tokens an hour; the editor keeps room
-        self.assertEqual(s.pending_max_age_h, 3)
 
 
 class TwoLanguages(unittest.TestCase):

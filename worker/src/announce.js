@@ -11,18 +11,17 @@
 //            their language (English if theirs has no version), and marks the result.
 import { askAI, aiCallStatements } from "./custom.js";
 import { escapeHtml } from "./digest.js";
-import { LANGS } from "./i18n.js";
-import { errorStatement } from "./db.js";
+import { FORBIDDEN, LANGS, keepLines, noDashes } from "./i18n.js";
+import { temporaryFailure } from "./telegram.js";
+import { blockUser, errorStatement, parseJson } from "./db.js";
 
 export const ANNOUNCE = { max_chars: 2000, per_tick: 25 };
-const DASH = /[‒–—―]/g;
-const LANG_NAMES = { en: "English", ru: "Russian" };
+const LANG_NAMES = LANGS.english_names;   // config/languages.json
 
-// One line of cleaning for every version: no em or en dash (owner rule), no control characters,
-// at most two line breaks in a row.
+// One cleaning for every version: no long dash (owner rule), no control characters, at most two line
+// breaks in a row.
 export function cleanText(raw) {
-  return String(raw ?? "").replace(/\r\n?/g, "\n").replace(/\s+[‒–—―]\s+/g, ", ").replace(DASH, "-")
-    .replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "").replace(/\n{3,}/g, "\n\n").trim();
+  return keepLines(noDashes(raw));
 }
 
 const numbers = (s) => (String(s).match(/\d+(?:[.,]\d+)*/g) ?? []).map((n) => n.replace(/,/g, "")).sort().join(" ");
@@ -31,7 +30,7 @@ const ALPHABET = { ru: /[Ѐ-ӿ]/, en: /[a-z]/i };
 // Why a version cannot be used as it is, or null.
 export function versionProblem(lang, text, english) {
   if (!text) return "empty";
-  if (DASH.test(text)) { DASH.lastIndex = 0; return "has an em or en dash"; }
+  if (FORBIDDEN.test(text)) return "has an em or en dash";
   if (english && numbers(text) !== numbers(english)) return "the numbers differ from the English";
   if (ALPHABET[lang] && !ALPHABET[lang].test(text)) return "wrong alphabet";
   if (lang === "ru" && /дайджест/i.test(text)) return "says дайджест, not сводка";
@@ -102,7 +101,7 @@ export async function draftAnnouncement(db, env, body, now) {
 
 async function load(db, id) {
   const [[a]] = await db.batch([{ sql: "SELECT * FROM announcements WHERE id = ?1", params: [Number(id) || 0] }]);
-  return a ? { ...a, texts: JSON.parse(a.texts || "{}"), notes: JSON.parse(a.notes || "{}") } : null;
+  return a ? { ...a, texts: parseJson(a.texts, {}), notes: parseJson(a.notes, {}) } : null;
 }
 
 // The owner's edited versions: cleaned and checked; every version the audience needs must be usable.
@@ -164,7 +163,7 @@ export async function runAnnouncementBatch(db, io, rows, now, perTick = ANNOUNCE
   const a = rows?.[0];
   const out = { sent: 0, failed: 0, done: false };
   if (!a) return out;
-  const texts = JSON.parse(a.texts || "{}");
+  const texts = parseJson(a.texts, {});
   const [targets] = await db.batch([{
     sql: "SELECT u.id, u.lang FROM users u WHERE u.blocked = 0 AND (?2 = 'all' OR u.lang = ?2) " +
          "AND NOT EXISTS (SELECT 1 FROM announcement_sends s WHERE s.announcement_id = ?1 AND s.user_id = u.id) ORDER BY u.id LIMIT ?3",
@@ -189,9 +188,17 @@ export async function runAnnouncementBatch(db, io, rows, now, perTick = ANNOUNCE
       writes.push({ sql: "UPDATE announcement_sends SET ok = 1 WHERE announcement_id = ?1 AND user_id = ?2", params: [a.id, u.id] });
     } catch (e) {
       out.failed++;
-      writes.push({ sql: "UPDATE announcement_sends SET ok = 0, error = ?3 WHERE announcement_id = ?1 AND user_id = ?2",
-        params: [a.id, u.id, String(e.message).slice(0, 200)] });
-      if (e.status === 403) writes.push({ sql: "UPDATE users SET blocked = 1 WHERE id = ?1", params: [u.id] });
+      // Step 22 (H3): a temporary failure (Telegram busy, 429, 5xx, a network error or a timeout)
+      // gives the claim back, so a later tick tries this reader again; a refusal (403, other 4xx) is final.
+      if (temporaryFailure(e)) {
+        out.retry = (out.retry ?? 0) + 1;
+        writes.push({ sql: "DELETE FROM announcement_sends WHERE announcement_id = ?1 AND user_id = ?2 AND ok IS NULL",
+          params: [a.id, u.id] });
+      } else {
+        writes.push({ sql: "UPDATE announcement_sends SET ok = 0, error = ?3 WHERE announcement_id = ?1 AND user_id = ?2",
+          params: [a.id, u.id, String(e.message).slice(0, 200)] });
+      }
+      if (e.status === 403) writes.push(blockUser(u.id));
       else writes.push(errorStatement(`announcement ${a.id} for user ${u.id}: ${e.message}`, now));
     }
   }
@@ -216,7 +223,7 @@ export function shapeAnnounce(rows, langRows) {
     languages: audienceLangs(langRows, "all"),
     enabled: [...LANGS.enabled],
     recent: (rows ?? []).map((r) => ({ id: r.id, created_at: r.created_at, status: r.status, audience: r.audience,
-      texts: JSON.parse(r.texts || "{}"), notes: JSON.parse(r.notes || "{}"), sent: Number(r.sent ?? 0), failed: Number(r.failed ?? 0),
+      texts: parseJson(r.texts, {}), notes: parseJson(r.notes, {}), sent: Number(r.sent ?? 0), failed: Number(r.failed ?? 0),
       previewed_at: r.previewed_at, started_at: r.started_at, finished_at: r.finished_at })),
   };
 }

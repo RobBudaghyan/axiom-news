@@ -241,7 +241,7 @@ Pashinyan said the two countries are close to full normalisation.
   "Show more". Telegram counts the text after HTML parsing, in UTF-16 units. Per Telegram's June
   2026 update only the new bot *rich messages* fold ("Show More" after about 8,000 characters);
   plain `sendMessage` text stays capped at 4,096. The owner's phone test (2026-11-15, Android, 5
-  labelled messages of 1,400 to 3,993 characters, `worker/scripts/archive/fold-test.mjs`): none folded. The limit
+  labelled messages of 1,400 to 3,993 characters, a one-off script, now in git history): none folded. The limit
   is **3,900**, under the 4,096 cap; iPhone and desktop were not checked. Too long: stories are cut
   (see Digests above), the two-message split is gone.
 - **The quiet note:** "Good afternoon, Sam. Quiet period: nothing important on your topics since
@@ -267,7 +267,7 @@ non-commercial use" (Step 6 report); the owner accepted that risk for custom top
 
 - Each user has `timezone` (IANA name, e.g. `Asia/Yerevan`) and `digest_times`, a list of 1 to 5
   local `"HH:00"` values **on the hour between 06:00 and 23:00** (Step 5; half hours before that
-  were moved to the nearest hour, 08:30 -> 09:00, by `worker/scripts/archive/migrate-times.mjs`). The
+  were moved to the nearest hour, 08:30 -> 09:00, by a one-off migration). The
   defaults are 09:00, 14:00 and 20:00.
 - **Auto-detection:** every time the user opens the Mini App, it sends
   `Intl.DateTimeFormat().resolvedOptions().timeZone` from their device (`POST /api/open`).
@@ -506,7 +506,7 @@ the icon centring (28 checks since Step 5).
 - **Main topics:** Politics & Conflicts, Economy & Markets, Technology & AI (`tech_ai`, new), Armenia,
   Iran War, Ukraine War; all six on for a new user. `russia` is gone: users lost it and got `tech_ai`,
   stories were re-tagged to their most specific remaining main topic
-  (`worker/scripts/migrate-step19.mjs`). The Russian-language feeds stay (Politics, Ukraine War and
+  (a one-off migration, in git history since Step 22). The Russian-language feeds stay (Politics, Ukraine War and
   Russian readers). Russia can now be a reader's own topic.
 - **Boost cap 1** for `tech_ai` (like Economy & Markets): tech outlets publish many launches and deals,
   so +2 would lift routine product news into the topic path. In `topic_specificity` it sits below the
@@ -517,7 +517,6 @@ the icon centring (28 checks since Step 5).
   WHOLE main topic: its labels in every language and `config/custom_topics.json` `main_aliases` match
   with no AI call; the check prompt gives the AI the same rule with narrower examples (Stocks, Finance,
   Crypto, Oil, AI startups); `not_main` (AI, ИИ, artificial intelligence) wins over the AI's answer.
-  `worker/scripts/step19-topic-check.mjs` asks the real model about a list of names (no D1).
 - **Alerts and daily stats (Part 5):** `worker/src/watch.js`. Every alert kind (job failed, stuck, no
   news run for 2 hours, GitHub start failed, digests failing, many feeds down, Google silent for a day,
   AI budget, D1, CPU) reaches the owner at most once a UTC day (meta `alert_days`; D1, CPU and the AI
@@ -727,15 +726,14 @@ db/schema.sql                             D1 tables (applied via REST: scripts/a
 job/                                      the hourly job: run, fetch, ai, d1, dupes, editor, translate, custom, gnews, guard, config
 tests/, tests/fixtures/                   job tests; fixtures shared with the Worker tests
 scripts/                                  apply_schema, set_secrets, scan_secrets, check_feeds, make_*_cases (fixtures),
-                                          make_common_words, ai_probe, discover_feeds, source_dry_run, armenia_* (dev tools)
-scripts/archive/                          one-off scripts of past steps (measurements, replays, mutation checks)
+                                          make_common_words, discover_feeds, d1_plan, sync_staging (one-off scripts
+                                          of past steps were deleted in Step 22; they are in git history)
 worker/src/                               the Worker: index, bot, api, auth, settings, digest, cron, custom, guard, onboard,
                                           announce, feedback, tips, admin, health, github, telegram, i18n, db
 worker/public/app/                        the Mini App: index.html, app.css, app.js, i18n.js (generated); _headers
 worker/test/                              node:test suite (node:sqlite with the real schema)
 worker/scripts/                           digest-cli (previews, replays), stamp-app, setup-bot, dev-server + dev/,
-                                          ui-check, screenshots, api-check, migrate-topics, import-users
-worker/scripts/archive/                   one-off scripts of past steps (previews, CPU checks, migrations that ran)
+                                          ui-check, screenshots, api-check, import-users, ship-check, migrate-step21
 worker/wrangler.toml                      Worker config: D1 binding, crons, assets, vars (no secrets)
 docs/screenshots/                         the Mini App at 390 px, light and dark (demo data)
 .github/workflows/                        hourly.yml, backup-schedule.yml, check-feeds.yml

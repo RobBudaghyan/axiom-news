@@ -3,10 +3,11 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import {
-  CLASSIC, CONFIG, buildMessage, candidateStatement, cleanHeadline, clock12, dedupe, digestSince, fitToLength, lineEmoji,
+  CONFIG, buildMessage, candidateStatement, cleanHeadline, dedupe, digestSince, fitToLength, lineEmoji,
   nextSlot, pickStories, planDigest, primaryTopic, qualifies, storyScore, topicInfoFrom, topicScore, visibleLength,
   zonedToUtc,
 } from "../src/digest.js";
+import { timeText } from "../src/i18n.js";
 import { ALL, OWNER, TOPIC_ROWS, TZ, addStory, fakeD1, yerevan } from "./helpers.mjs";
 
 const TOPICS = TOPIC_ROWS.map(([tag, label_en, emoji, sort]) => ({ tag, label_en, emoji, sort, is_default: 1 }));
@@ -335,30 +336,12 @@ describe("message format", () => {
       "🇮🇷 Iran War" + "🇮🇷 Iran fires missiles at a tanker · Alpha Times").length);
   });
 
-  test("the Step 5 layout (CLASSIC) still renders as before, for the fold test and design A", () => {
-    const { text, storyIds, kind } = buildMessage(THREE(), opts({ layout: CLASSIC }));
-    assert.equal(kind, "html");
-    assert.equal(text,
-      "Good evening, Sam. Since 2 PM, 3 stories for you:\n\n" +
-      "🇦🇲 <b><u>Armenia</u></b>\n\n" +
-      "1. 🇦🇲🇹🇷🤝 <b>Armenia and Turkey agree to open the border</b>\n\n" +
-      "Pashinyan said the border opens in March, after talks.\n" +
-      '<a href="https://ft.test/a?x=1&amp;y=2">Financial Times</a>\n\n' +
-      "2. 🇦🇲 <b>A &lt;b&gt; &amp; C</b>\n" +
-      '<a href="https://x.test/a">Alpha Times</a>\n\n' +
-      "🇮🇷 <b><u>Iran War</u></b>\n\n" +
-      "3. 🇮🇷 <b>Iran fires missiles at a tanker</b>\n" +          // no editor text: summary + dictionary emoji
-      '<a href="https://x.test/a">Alpha Times</a>');
-    assert.equal(storyIds.length, 3);
-    assert.doesNotMatch(text, /[—–]/);
-  });
-
   test("12-hour times, no name when unknown, first digest, one story, quiet note", () => {
-    assert.equal(clock12({ hour: 14, minute: 0 }), "2 PM");
-    assert.equal(clock12({ hour: 14, minute: 30 }), "2:30 PM");
-    assert.equal(clock12({ hour: 12, minute: 0 }), "12 PM");
-    assert.equal(clock12({ hour: 0, minute: 5 }), "12:05 AM");
-    assert.equal(clock12({ hour: 9, minute: 0 }), "9 AM");
+    assert.equal(timeText("en", { hour: 14, minute: 0 }), "2 PM");
+    assert.equal(timeText("en", { hour: 14, minute: 30 }), "2:30 PM");
+    assert.equal(timeText("en", { hour: 12, minute: 0 }), "12 PM");
+    assert.equal(timeText("en", { hour: 0, minute: 5 }), "12:05 AM");
+    assert.equal(timeText("en", { hour: 9, minute: 0 }), "9 AM");
     const one = [S("x", ["politics_conflicts"])];
     assert.match(buildMessage(one, opts({ name: "" })).text, /^<p><b>Good evening<\/b> · 1 story since 2 PM<\/p>/);
     assert.match(buildMessage(one, opts({ now: yerevan(9), lastDigestAt: null })).text,

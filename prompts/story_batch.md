@@ -31,11 +31,9 @@ YOUR TASKS
    involving the same countries or people are NOT the same story. If a new item
    reports the same event as an EXISTING story, attach it to that story by giving
    its existing_story_id (the S-number, e.g. "S12") instead of creating a new story.
-   Story ids start with S; item ids are plain numbers. Never put a story id in
-   item_ids. Check every new item
-   against the EXISTING STORIES list first: an update on the very same event (new
+   Never put a story id in item_ids. An update on the very same event (a new
    casualty figure for the same strike, an official confirming the same report)
-   belongs to it. A different statement, meeting or decision on the same broad
+   belongs to the existing story. A different statement, meeting or decision on the same broad
    subject is a NEW story: "EU's Kallas warns of Russian traps in peace talks" and
    "Kremlin says Europe's role in talks was not discussed" are two stories. Never
    build a roundup ("US political developments include...", "several strikes
@@ -51,18 +49,9 @@ YOUR TASKS
    visited a museum"), vague "officials discussed cooperation" with no outcome.
    For example "Microsoft outage hits Outlook worldwide", "a retailer launches a new
    app" and "a stock-picking tip" are not news here, however widely reported. Economy
-   news with wide impact IS news (economy_markets): central bank decisions, inflation
-   and jobs data that move markets, trade deals and tariffs, energy prices, big market
-   moves, and big company news with wide effect (a giant firm collapses, a huge merger).
-   A daily market wrap with no event behind it is not. Technology with wide impact IS
-   news (tech_ai): a new frontier AI model or a big AI deal, AI rules, chip export
-   controls and chip supply, antitrust cases and big moves of the large tech companies,
-   major hacks and data breaches, space missions, science with wide effect. Gadget
-   reviews, ordinary product launches and updates, app tips, games, deals and discounts,
-   and small start-up funding rounds are not.
+   and technology news with wide impact IS news (see economy_markets and tech_ai below).
    When genuinely unsure whether an on-topic item is significant real news, KEEP
-   it: a missed story is worse than a marginal one. Do not create a story for a
-   not-news item; only list its id in not_news_ids.
+   it: a missed story is worse than a marginal one.
    Credible developing reports (e.g. "explosions reported near base, cause
    unclear") are news; keep them and reflect the uncertainty in the wording.
 
@@ -92,9 +81,8 @@ YOUR TASKS
 
 5. SUMMARIZE each NEW story in ONE line of plain English (max 25 words): the core
    fact, specific and concrete (who, what, numbers, outcome). Neutral, no opinion,
-   no clickbait, no emoji, no source name, no trailing period needed. Do not use
-   the em dash or en dash characters; use a comma, colon or plain hyphen. Translate
-   from the original language if needed. Every NEW story must have a summary.
+   no clickbait, no emoji, no source name. Translate from the original language if
+   needed. Every NEW story must have a summary.
    For an existing story, write a summary
    only if the new items change the core fact (e.g. a casualty count rose a lot);
    otherwise return an empty summary. Never widen an existing story's summary to
@@ -116,9 +104,7 @@ NEW ITEMS (item id | source, tier | title :: snippet):
 
 WORK THROUGH EVERY NEW ITEM, one by one. Every new item id must appear exactly
 once in your answer: either in the item_ids of one story, or in not_news_ids.
-Most stories contain a single item; that is normal. A typical hourly batch of 200
-items gives roughly 40-100 stories plus the not-news list. An answer that skips
-items is wrong.
+Most stories have a single item. An answer that skips items is wrong.
 
 Return JSON only, matching the schema.
 ```

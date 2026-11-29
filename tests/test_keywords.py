@@ -383,10 +383,11 @@ class TestNonEvents(unittest.TestCase):
         prompt = editor.load_editor_prompt()
         text = editor.render_prompt(prompt.template, today="2027-01-15", topics=TOPICS + [topic()], facts=["f"],
                                     facts_checked="x", new=[], compare=[], items={})
-        self.assertIn('NON-EVENTS, where nothing new happened', text)
-        self.assertIn('("China\'s naval\n        presence near Japan remains normalized"', text)
-        self.assertIn("is 3 or 4, never 6, however serious the subject", text)
-        self.assertIn('A non-event (a situation that "remains", "continues" or is "unchanged"', text)
+        flat = " ".join(text.split())
+        self.assertIn('NON-EVENTS, where nothing new happened', flat)
+        self.assertIn('("China\'s naval presence near Japan remains normalized"', flat)
+        self.assertIn("is 3 or 4, never 6, however serious the subject", flat)
+        self.assertIn('Non-events ("remains", "continues") stay 3 or 4 for a reader topic too', flat)
 
 
 class TestStep15Prompts(unittest.TestCase):
@@ -409,10 +410,12 @@ class TestStep15Prompts(unittest.TestCase):
         self.assertIn('"Oil jumps 6% after OPEC+ announces a surprise output cut" 6, 6', text)
         self.assertIn('"The European Central Bank holds rates, as expected" 4, 4', text)
         self.assertIn("economy_markets: +1 at most", text)
-        self.assertIn("Always +0 for politics_conflicts", text)
+        # Step 22: "+0 for politics_conflicts" is enforced in code (the boost cap), not asked in the prompt
+        caps = json.loads((ROOT / "config" / "digest.json").read_text(encoding="utf-8"))["topic_boost_max"]
+        self.assertEqual(caps["politics_conflicts"], 0)
         self.assertNotIn("wars_conflicts", text)
         pass1 = " ".join(open(ROOT / "prompts" / "story_batch.md", encoding="utf-8").read().split())
-        self.assertIn("Economy news with wide impact IS news (economy_markets)", pass1)
+        self.assertIn("Economy and technology news with wide impact IS news (see economy_markets and tech_ai below)", pass1)
         self.assertNotIn('"stocks rise after inflation data" are not news', pass1)
         self.assertNotIn("wars_conflicts", pass1)
 

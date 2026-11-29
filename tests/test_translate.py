@@ -67,14 +67,14 @@ def responder(fix=lambda item: item, lang_fn=ru):
     return respond
 
 
-def make(db, providers, settings=None, languages=LANGS, dry_run=False, meaning_check=False):
+def make(db, providers, settings=None, languages=LANGS, meaning_check=False):
     """Step 20: the Step 9 and 10 rules are tested without the meaning check (tests/test_step20.py has it)."""
     s = settings or Settings()
     plans = [ProviderPlan(p, 25000, 0, 4, label=p.name) for p in providers]
     calls = []
     tr = translate.Translator(db, plans, settings=s, languages=languages, glossary=GLOSSARY,
                               on_call=lambda p, ok, n, res, err, kind: calls.append((p.name, ok, n, kind, err)),
-                              log=lambda _m: None, dry_run=dry_run, terms=[], meaning_check=meaning_check)
+                              log=lambda _m: None, terms=[], meaning_check=meaning_check)
     return tr, calls
 
 
@@ -86,7 +86,6 @@ class LanguageFilter(unittest.TestCase):
     def test_only_enabled_languages_of_active_users(self):
         db = new_db()
         add_user(db, 1, "en")
-        add_user(db, 2, "ru", paused=1)
         add_user(db, 3, "ru", blocked=1)
         add_user(db, 4, "hy")              # a removed language (Step 21): reads English, nothing translated
         add_story(db, "Big story")
@@ -107,7 +106,7 @@ class LanguageFilter(unittest.TestCase):
         res = tr.run(T0)
         self.assertEqual([c[3] for c in calls], ["translate_ru"])
         self.assertEqual([len(stories_in(p)) for p in g.prompts], [5])
-        self.assertEqual((len(rows(db, "ru")), len(rows(db, "fr"))), (5, 0))
+        self.assertEqual(len(rows(db, "ru")), 5)
         self.assertEqual(res.status, "ok")
         self.assertTrue(all(r["ok"] == 1 for r in rows(db).values()))
 
@@ -172,14 +171,6 @@ class NotRedone(unittest.TestCase):
             "SELECT count(*) AS n FROM stories s JOIN story_translations tr ON tr.story_id = s.id AND tr.lang = 'ru' "
             "AND tr.ok = 1 AND tr.src = coalesce(s.headline, s.summary) || char(10) || coalesce(s.description, '')")
         self.assertEqual(joined[0]["n"], 1, rows(db)[a])
-
-    def test_dry_run_writes_nothing(self):
-        db = new_db()
-        add_user(db, 1, "ru")
-        add_story(db, "Story")
-        tr, calls = make(db, [FakeProvider("gemini", [responder()])], dry_run=True)
-        tr.run(T0)
-        self.assertEqual((len(calls), rows(db)), (1, {}))
 
 
 class Guards(unittest.TestCase):

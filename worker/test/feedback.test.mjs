@@ -6,9 +6,8 @@ import worker from "../src/index.js";
 import { signInitData } from "../src/auth.js";
 import { DICTS, t } from "../src/i18n.js";
 import { FEEDBACK, cleanFeedback, ownerMessage } from "../src/feedback.js";
-import { OWNER, addUser, fakeD1, mockFetch } from "./helpers.mjs";
+import { OWNER, TOKEN, addUser, fakeD1, mockFetch, nowS } from "./helpers.mjs";
 
-const TOKEN = "123456:TEST-token-for-unit-tests";
 const SECRET = "s".repeat(40);
 const FRIEND = 777;
 let fetchMock;
@@ -16,7 +15,6 @@ afterEach(() => fetchMock?.restore());
 
 const env = (binding) => ({ DB: binding, TELEGRAM_BOT_TOKEN: TOKEN, TELEGRAM_WEBHOOK_SECRET: SECRET,
   OWNER_TELEGRAM_ID: String(OWNER), APP_URL: "https://w.test/app/" });
-const nowS = () => Math.floor(Date.now() / 1000);
 const initFor = (id, lang = "en") => signInitData({ query_id: "q", user: JSON.stringify({ id, first_name: "Ann", language_code: lang }),
   auth_date: String(nowS()) }, TOKEN);
 async function api(binding, path, id, body) {
@@ -79,6 +77,10 @@ describe("Step 15: Send feedback", () => {
     const r = await api(binding, "/api/feedback", FRIEND, { text: "hello" });
     assert.equal(r.status, 200);
     assert.deepEqual(rows(sqlite), [{ user_id: FRIEND, text: "hello", forwarded: 0 }]);
+    // Step 22 (M5): why it was not forwarded is in Errors, not swallowed
+    const err = sqlite.prepare("SELECT component, message FROM errors").get();
+    assert.equal(err.component, "feedback");
+    assert.match(err.message, /not forwarded: Telegram sendMessage HTTP 500: down/);
   });
 
   test("Admin shows the latest feedback to the owner only", async () => {

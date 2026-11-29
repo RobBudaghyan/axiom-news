@@ -58,10 +58,12 @@ class MainTopics(unittest.TestCase):
         self.assertNotIn("armenia, russia", text)
 
     def test_pass1_filter_keeps_wide_impact_tech(self):
-        text = (ROOT / "prompts" / "story_batch.md").read_text(encoding="utf-8")
-        self.assertIn("Technology with wide impact IS\n   news (tech_ai)", text)
-        self.assertIn("Gadget\n   reviews", text)
+        text = " ".join((ROOT / "prompts" / "story_batch.md").read_text(encoding="utf-8").split())
+        self.assertIn("Economy and technology news with wide impact IS news (see economy_markets and tech_ai below)", text)
         self.assertNotIn("(technology outages", text)
+        # Step 22: the details live once, in the tech_ai definition the prompt includes
+        tech = next(t for t in load_topics() if t["tag"] == "tech_ai")["definition"]
+        self.assertIn("Not: gadget reviews", tech)
 
     def test_tech_feeds_enabled_tier_and_caps(self):
         src = {s["key"]: s for s in load_sources()}
@@ -87,7 +89,7 @@ class MainTopics(unittest.TestCase):
         for lang in ("en", "ru"):   # Step 21: French and Armenian removed
             d = json.loads((ROOT / "config" / "i18n" / f"{lang}.json").read_text(encoding="utf-8"))
             self.assertEqual(list(d["topics"]), ORDER, lang)
-            self.assertNotRegex(d["bot"]["description"], "Russia|Россия|Russie|Ռուսաստան")
+            self.assertNotRegex(d["bot"]["description"], "Russia|Россия")
             self.assertLessEqual(len(d["bot"]["description"]), 512)
 
 
