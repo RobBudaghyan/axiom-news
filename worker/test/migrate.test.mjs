@@ -49,8 +49,8 @@ describe("Step 19 topic migration", () => {
   });
 
   test("the topics have a name in every language, Russia is gone, no dash", () => {
-    const want = { en: "Technology & AI", ru: "Технологии и ИИ", fr: "Technologie et IA", hy: "Տեխնոլոգիաներ և ԱԲ" };
-    for (const lang of ["en", "ru", "hy", "fr"]) {
+    const want = { en: "Technology & AI", ru: "Технологии и ИИ" };
+    for (const lang of ["en", "ru"]) {
       const d = JSON.parse(readFileSync(new URL(`../../config/i18n/${lang}.json`, import.meta.url), "utf8"));
       assert.deepEqual(Object.keys(d.topics), ORDER, lang);
       assert.equal(d.topics.tech_ai, want[lang]);

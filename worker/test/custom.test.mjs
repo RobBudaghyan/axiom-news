@@ -62,7 +62,7 @@ describe("Step 13: adding a custom topic", () => {
     assert.deepEqual(r.body.custom.map((c) => c.name), ["Colombia"]);
     const t = sqlite.prepare("SELECT * FROM custom_topics").get();
     assert.equal(t.tag, `c${t.id}`);
-    assert.deepEqual(JSON.parse(t.names), { en: "Colombia", ru: "Колумбия", hy: "Կոլումբիա", fr: "Colombie" });
+    assert.deepEqual(JSON.parse(t.names), { en: "Colombia", ru: "Колумбия" });
     assert.equal(t.emoji, "🇨🇴");
     assert.equal(t.boost_max, 2);
     assert.ok(JSON.parse(t.queries).some((q) => q.ed === "es_co"));
@@ -108,10 +108,10 @@ describe("Step 13: adding a custom topic", () => {
     await add(binding, A, "Colombia");
     fetchMock.restore();
     const answers = [
-      { verdict: "accept", reason_code: "ok", reason: "ok", same_as: "c1", names: { en: "Colombian politics", ru: "", hy: "", fr: "" },
+      { verdict: "accept", reason_code: "ok", reason: "ok", same_as: "c1", names: { en: "Colombian politics", ru: "" },
         emoji: "🇨🇴", definition: "d", queries: [{ q: "Colombia politics", ed: "en" }, { q: "Petro", ed: "es_co" }], boost_max: 2 },
       { verdict: "reject", reason_code: "offensive", reason: "This topic cannot be added.", same_as: "",
-        names: { en: "Some slur", ru: "x", hy: "x", fr: "x" }, emoji: "📌", definition: "d", queries: [{ q: "a", ed: "en" }, { q: "b", ed: "en" }], boost_max: 1 },
+        names: { en: "Some slur", ru: "x" }, emoji: "📌", definition: "d", queries: [{ q: "a", ed: "en" }, { q: "b", ed: "en" }], boost_max: 1 },
     ];
     fetchMock = mockFetch((url) => (isGemini(url) ? { status: 200, body: geminiResponse(answers.shift()) } : undefined));
     const j = await add(binding, B, "Colombian political news");
@@ -323,8 +323,6 @@ describe("Step 13: adding a custom topic", () => {
     const open = await call(binding, "/api/open", B, {});
     assert.deepEqual(open.body.custom, []);
     const rows = sqlite.prepare("SELECT * FROM custom_topics").all();
-    assert.equal(topicInfoFrom(asTopicRows(rows), "fr").c1.label, "Colombie");
-    assert.equal(topicInfoFrom(asTopicRows(rows), "hy").c1.label, "Կոլումբիա");
   });
 
   test("Step 16: every main topic may be off, and the very last custom topic may go too", async () => {
@@ -342,7 +340,7 @@ describe("Step 13: adding a custom topic", () => {
 
   test("the answer is checked in code: dashes, boost cap, editions, emoji, at least two searches", () => {
     const a = validateAnswer({ verdict: "accept", reason_code: "ok", reason: "Fine — really", same_as: "",
-      names: { en: "Ice – hockey", ru: "", hy: "", fr: "" }, emoji: "not an emoji", definition: "x",
+      names: { en: "Ice – hockey", ru: "" }, emoji: "not an emoji", definition: "x",
       queries: [{ q: "ice hockey", ed: "xx" }], boost_max: 7 }, "en");
     assert.equal(a.reason, "Fine, really");
     assert.equal(a.names.en, "Ice, hockey");
@@ -482,7 +480,7 @@ const T_NOW = yerevan(20, 2);
 function custRow(tag, names, boost = 2) {
   return { id: Number(tag.slice(1)), tag, names: JSON.stringify(names), emoji: "🇨🇴", boost_max: boost };
 }
-const COL = custRow("c1", { en: "Colombia", ru: "Колумбия", hy: "Կոլումբիա", fr: "Colombie" });
+const COL = custRow("c1", { en: "Colombia", ru: "Колумбия" });
 
 describe("Step 13: custom topics in digests", () => {
   const story = (id, topics, final, topic, main, extra = {}) => ({ id, summary: `S${id}`, headline: `Headline ${id}`, description: "",

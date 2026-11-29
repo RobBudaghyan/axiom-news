@@ -10,15 +10,15 @@
 //   anything else                            -> accept, named as typed
 
 const KNOWN = [
-  { re: /colomb|колумб/i, names: { en: "Colombia", ru: "Колумбия", hy: "Կոլումբիա", fr: "Colombie" }, emoji: "🇨🇴",
+  { re: /colomb|колумб/i, names: { en: "Colombia", ru: "Колумбия" }, emoji: "🇨🇴",
     queries: [{ q: "Colombia", ed: "en" }, { q: "Colombia Petro", ed: "es_co" }, { q: "Bogotá", ed: "es_co" }], boost: 2,
     keywords: { en: ["Colombian", "Bogota", "Bogotá", "Petro", "Medellin", "FARC", "Colombian peso"], ru: ["колумбийский", "Богота", "Петро"] } },
-  { re: /formula 1|formula one|\bf1\b|формул/i, names: { en: "Formula 1", ru: "Формула-1", hy: "Ֆորմուլա 1", fr: "Formule 1" },
+  { re: /formula 1|formula one|\bf1\b|формул/i, names: { en: "Formula 1", ru: "Формула-1" },
     emoji: "🏎️", queries: [{ q: "Formula 1", ed: "en" }, { q: "F1 Grand Prix", ed: "en_gb" }], boost: 2 },
-  { re: /japan|япони/i, names: { en: "Japan", ru: "Япония", hy: "Ճապոնիա", fr: "Japon" }, emoji: "🇯🇵",
+  { re: /japan|япони/i, names: { en: "Japan", ru: "Япония" }, emoji: "🇯🇵",
     queries: [{ q: "Japan news", ed: "en" }, { q: "日本 ニュース", ed: "ja" }], boost: 2,
     keywords: { en: ["Japanese", "Tokyo", "Takaichi", "BOJ", "Bank of Japan", "Yen", "Osaka"], ru: ["японский", "Токио"] } },
-  { re: /ai regulation|регулирован/i, names: { en: "AI regulation", ru: "Регулирование ИИ", hy: "ԱԲ կարգավորում", fr: "Régulation de l'IA" },
+  { re: /ai regulation|регулирован/i, names: { en: "AI regulation", ru: "Регулирование ИИ" },
     emoji: "🤖", queries: [{ q: "AI regulation", ed: "en" }, { q: "AI Act", ed: "en_gb" }], boost: 1 },
 ];
 
@@ -27,7 +27,7 @@ export function topicAnswer(prompt) {
   const lang = /The reader's language: (\w+)/.exec(prompt)?.[1] ?? "English";
   const ru = lang === "Russian";
   const readers = [...prompt.matchAll(/^ {3}- (c\d+): (.+)$/gm)].map((m) => ({ tag: m[1], name: m[2] }));
-  const empty = { names: { en: "", ru: "", hy: "", fr: "" }, emoji: "", definition: "", queries: [], boost_max: 0,
+  const empty = { names: { en: "", ru: "" }, emoji: "", definition: "", queries: [], boost_max: 0,
                   keywords: { en: [], ru: [] } };
   const k = KNOWN.find((x) => x.re.test(input));
   if (!k && (/^(asdf|qwer|xxx|zzz|jkl)/i.test(input) || !/[aeiouyаеиоуыэюя]/i.test(input))) {
@@ -43,11 +43,11 @@ export function topicAnswer(prompt) {
   }
   if (/^(ai|ии)$/i.test(input)) {   // Step 19: what the real model answered for "AI": the main topic, names filled
     return { verdict: "accept", reason_code: "ok", same_as: "tech_ai", reason: "A good news topic.",
-      names: { en: "Artificial intelligence", ru: "Искусственный интеллект", hy: "Արհեստական բանականություն", fr: "Intelligence artificielle" },
+      names: { en: "Artificial intelligence", ru: "Искусственный интеллект" },
       emoji: "🤖", definition: "News about AI.", queries: [{ q: "artificial intelligence", ed: "en" }, { q: "AI", ed: "en" }], boost_max: 1,
       keywords: { en: ["AI", "artificial intelligence", "OpenAI", "Anthropic", "chatbot"], ru: ["ИИ", "нейросеть", "OpenAI", "чат-бот", "искусственный интеллект"] } };
   }
-  const names = k ? k.names : { en: input, ru: input, hy: input, fr: input };
+  const names = k ? k.names : { en: input, ru: input };
   const same = readers.find((r) => r.name.toLowerCase() === names.en.toLowerCase());
   return {
     verdict: "accept", reason_code: "ok", reason: ru ? "Хорошая тема." : "A good news topic.", same_as: same ? same.tag : "",
@@ -74,7 +74,7 @@ export const promptOf = (body) => body?.contents?.[0]?.parts?.[0]?.text ?? body?
 
 // Step 15: a stand-in for the announcement translation: each language gets a short text in its own
 // alphabet with the English text's numbers, so every check passes (the local preview only).
-const STAND_IN = { ru: "Новости Axiom", hy: "Axiom-ի նորություններ", fr: "Nouvelles d'Axiom" };
+const STAND_IN = { ru: "Новости Axiom" };
 export function announceAnswer(prompt) {
   const english = /ENGLISH TEXT:\n([\s\S]*?)\n\nReturn JSON only/.exec(prompt)?.[1] ?? "";
   const langs = [...(/"translations": \{([^}]*)\}/.exec(prompt)?.[1] ?? "").matchAll(/"(\w+)":/g)].map((m) => m[1]);

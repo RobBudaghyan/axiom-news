@@ -3,6 +3,17 @@
 Short, practical notes for running Axiom News. Commands run from the project folder in PowerShell unless
 it says `cd worker` first. Nothing here needs a card or costs money, except the emergency key below.
 
+## Main Gemini key (Step 21)
+Almost everything depends on it: with a working free key the hourly job makes about 900 stories a day and
+scores them at once. When it answers HTTP 402 (or 401/403) the job runs on Groq's small free allowance (2 calls
+a run, so the editor keeps room), news older than 3 hours is skipped, and you get the alert "the main Gemini key
+is refused". To fix it:
+1. Open AI Studio (aistudio.google.com) > Get API key > **Create API key in a new project**. The new project must
+   have **no billing** (AI Studio shows it as Free).
+2. Put the key in `.env` as `GEMINI_API_KEY=...` (never in chat).
+3. Ask Claude Code to copy it: `venv/Scripts/python scripts/set_secrets.py worker-staging`, then after "ship it"
+   `worker-prod` and `github`.
+
 ## AI keys and the emergency key (Step 20)
 - **GEMINI_API_KEY** must be a Google AI Studio project **with no billing** (the free tier). Check: AI Studio >
   Projects shows the project as Free. If a call answers HTTP 402 "prepayment credits are depleted", the project
@@ -11,7 +22,8 @@ it says `cd worker` first. Nothing here needs a card or costs money, except the 
 - **GEMINI_EMERGENCY_API_KEY** is a separate project with $10 of Prepay credits (bought 2026-11-23, they expire
   2027-11-23; auto-reload off; Google's own monthly cap $2). It is used ONLY when every free option failed for
   that call. Our own hard caps: **$0.10 a day and $1 a month** (UTC), checked before each call against its worst
-  case, in `config/ai_budget.json` (`emergency`). A normal day spends $0.
+  case, in `config/ai_budget.json` (`emergency`). A normal day spends $0. Step 21: never for pass 1 (it used the
+  whole day by 01:09 UTC), the editor only up to $0.05 a day (`editor_cap_usd`), the rest for translations.
 - The order, every call: free Gemini models one by one (a 503 is retried a few times), then Groq's three models
   in rotation, then the emergency key. Translations use only the strong models (free Gemini 4 Hydrogen, then
   3.8 Flash; then the emergency key), never Groq; if none can, the story waits (readers get it later).
@@ -22,7 +34,7 @@ it says `cd worker` first. Nothing here needs a card or costs money, except the 
 
 | Alert | When | What to do |
 |---|---|---|
-| Emergency key used | the paid key spent money today (once a day: amount and why) | nothing if it is one bad day; if it repeats, check that the main key is free and which free models fail (Admin > AI) |
+| Emergency key at its limit | the paid key reached 80% of its daily cap (once a day: amount and why) | nothing if it is one bad day; if it repeats, check that the main key is free and which free models fail (Admin > AI) |
 
 ## Alerts (Step 19)
 The bot sends you no regular reports. It writes only when something needs you, at most once a day per
@@ -37,15 +49,18 @@ kind, and every alert ends with a "What to do:" line.
 | Digests failing | 3 or more failed today and at least 20% of tries | Admin > Errors ("digest for user"); Telegram outages clear by themselves |
 | Many feeds down | 10 or more feeds failed 3 runs in a row | Admin > Feeds; switch dead feeds off in `config/sources.yaml` |
 | AI budget | Gemini near its free daily limit, or refusing | nothing if rare; if daily, fewer languages or lower limits in `config/ai_budget.json` |
+| Main Gemini key refused | the job's main key answered 402/401/403 in the last 3 hours | make a new free key (above, "Main Gemini key") |
 | Google blocking custom topics | no custom-topic search answered for 24 hours | nothing urgent; if it lasts days, lower `search_workers` in `config/custom_topics.json` |
 | Database near its limit | D1 at 80% of the free daily rows | stop staging tests for today; if it repeats, switch off busy low-value feeds |
 | Worker CPU | Cloudflare stopped runs over 10 ms | nothing if rare; if daily, see plan B below |
 
-Admin shows the last alert at the top for a day.
+Admin shows the last alert at the top for a day. Below the key numbers, **Last 7 days (UTC)** has one line a
+day: runs on time (started by :17; "full" = the run did all its work), digests on time (sent within 10 minutes
+of the slot), stories held for a translation (and digests that went out in English), and the paid spend.
 
 ## Daily stats
 Table `daily_stats` in the production database: one row per day (UTC), written just after midnight UTC,
-never deleted. Columns: users, active, new, deleted, digests sent / failed / blocked, stories per main
+never deleted. Columns: users, active, new, deleted, digests sent / failed / blocked / late (Step 21), stories per main
 topic, languages in use, custom topics added and refused, feedback, AI calls and errors, D1 rows read and
 written. Feedback is never deleted by age either (only when that reader deletes their data). To look:
 ```

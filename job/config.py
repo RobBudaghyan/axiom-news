@@ -62,7 +62,8 @@ class Settings:
     first_run_lookback_h: float = 3      # no earlier run: take items from the last 3 h
     min_lookback_h: float = 2            # otherwise: since last run + 1 h, clamped to 2..24 h
     max_lookback_h: float = 24
-    pending_max_age_h: float = 24        # pending items older than this become 'expired'
+    pending_max_age_h: float = 3         # pending items older than this become 'expired' (Step 21: 24 -> 3: in the
+                                         # audit about 3,000 old items were resent every run while the news went stale)
     existing_window_h: float = 24        # stories shown to the AI as "existing"
     existing_max: int = 250
     gemini_max_input_tokens: int = 25000  # est. prompt tokens per Gemini call: one normal hour
@@ -73,12 +74,14 @@ class Settings:
     groq_chunk_tokens: int = 5000        # est. prompt tokens per Groq call (estimate runs ~10% low on Cyrillic)
     groq_reply_tokens: int = 2800        # answers to ~30 items were 1-2k tokens; a truncated one is split in two
     groq_existing_max: int = 10          # fewer existing stories per Groq chunk (TPM)
-    groq_max_chunks_per_run: int = 16    # Step 20: 8 -> 16, three models in rotation (each its own 8k TPM)
+    groq_max_chunks_per_run: int = 2     # pass-1 calls on Groq per run. Step 21: 16 -> 2. Each Groq model has 200k
+                                         # tokens a DAY (about 25k an hour for all three); pass 1 is ~5.4k a call and
+                                         # used all of it, so the editor (~7.2k) failed 22 of 24 runs a day
     # Step 20: run time. The 503 retries stop well before run_budget_s; no new pass-1 call starts after
     # pass1_budget_s (the rest waits for the next run, so the editor and translations still get time).
     run_budget_s: float = 840
     pass1_budget_s: float = 480
-    emergency_max_chunks: int = 2        # pass-1 calls on the paid key per run (the caps decide first)
+    emergency_max_chunks: int = 2        # calls of the paid key's plan per run (Step 21: editor and keywords only, never pass 1)
     emergency_chunk_tokens: int = 14000  # ~100 items: the answer must fit the paid key's 12k output limit
                                          # (staging: 195 items ran past it and were cut off)
     retention_days: int = 7              # items, stories, sent

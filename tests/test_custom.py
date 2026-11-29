@@ -43,7 +43,7 @@ def add_topic(db, tid, name, queries=None, boost=2, searched_at=None, orphan_sin
     kw_at = (int(time.time()) if kw else None) if keywords_at == "now" else keywords_at
     db.query("INSERT INTO custom_topics (id, tag, names, emoji, definition, queries, boost_max, created_at, searched_at, "
              "orphan_since, keywords, keywords_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-             [tid, f"c{tid}", json.dumps({"en": name, "ru": name, "hy": name, "fr": name}), "📌",
+             [tid, f"c{tid}", json.dumps({"en": name, "ru": name}), "📌",
               f"News about {name}.", json.dumps(queries), boost, 1, searched_at, orphan_since, kw, kw_at])
 
 

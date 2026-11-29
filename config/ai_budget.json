@@ -17,10 +17,11 @@
     "worker_retry_503_ms": 1500
   },
   "emergency": {
-    "_comment": "Step 20. GEMINI_EMERGENCY_API_KEY: a separate AI Studio project with $10 of Prepay credits (bought 2026-11-23, they expire after 12 months; auto-reload off; Google's own monthly cap $2, which can lag about 10 minutes). Used ONLY when every free option failed for that call. Hard caps in code, per UTC day and month, checked BEFORE a call against its worst case (prompt tokens plus max_output_tokens at the price). Cheapest model that passes our checks: 3.1 Flash-Lite for pass 1, the editor and topic checks; translations need a strong model.",
+    "_comment": "Step 20. GEMINI_EMERGENCY_API_KEY: a separate AI Studio project with $10 of Prepay credits (bought 2026-11-23, they expire after 12 months; auto-reload off; Google's own monthly cap $2, which can lag about 10 minutes). Used ONLY when every free option failed for that call, and (Step 21) never for pass 1: the editor may use it only while today's spend is under editor_cap_usd, so the rest of the day stays for the translations. Hard caps in code, per UTC day and month, checked BEFORE a call against its worst case (prompt tokens plus max_output_tokens at the price). Cheapest model that passes our checks: 3.1 Flash-Lite for pass 1, the editor and topic checks; translations need a strong model.",
     "model": "gemini-3.1-flash-lite",
     "translate_models": ["gemini-3-flash-preview", "gemini-3.8-flash"],
     "daily_cap_usd": 0.10,
+    "editor_cap_usd": 0.05,
     "monthly_cap_usd": 1.00,
     "credits_usd": 10.00,
     "credits_bought": "2026-11-23",

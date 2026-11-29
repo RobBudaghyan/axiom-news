@@ -261,13 +261,13 @@ describe("Step 17: the sample digest is a taste", () => {
 });
 
 describe("Step 15: setup texts and the first open", () => {
-  test("the setup and welcome texts in Russian, Armenian and French; no dash anywhere", () => {
+  test("the setup and welcome texts in Russian; no dash anywhere", () => {
     assert.deepEqual(["setup_topics", "setup_times", "setup_done", "setup_next", "setup_back", "setup_skip", "setup_finish"].map((k) => t("ru", `app.${k}`)),
       ["📰 Ваши темы", "🕘 Время сводок", "✅ Всё готово", "Далее", "Назад", "Пропустить", "Готово"]);
     assert.equal(t("ru", "app.setup_step", { n: 2, of: 4 }), "2 из 4");
     assert.equal(t("ru", "bot.setup_button"), "⚙️ Настроить");
     assert.equal(t("ru", "digest.sample_line"), "вот что произошло за последние 24 часа");
-    for (const lang of ["en", "ru", "hy", "fr"]) {
+    for (const lang of ["en", "ru"]) {
       for (const k of ["bot.welcome_setup", "bot.setup_button", "bot.reminder", "digest.sample_line", "app.setup_topics", "app.setup_times",
         "app.setup_done", "app.setup_step", "app.setup_next", "app.setup_back", "app.setup_skip", "app.setup_finish", "app.setup_sample"]) {
         const v = t(lang, k, { name: "X", n: 1, times: "09:00", zone: "Z" });
@@ -302,8 +302,7 @@ describe("Step 15: announcements", () => {
     assert.equal(versionProblem("ru", "New topics", "New topics"), "wrong alphabet");
     assert.equal(versionProblem("ru", "Новый дайджест", "New digest"), "says дайджест, not сводка");
     assert.equal(versionProblem("ru", "Новости в Украине", "News"), "says в Украине, not на Украине");
-    assert.equal(versionProblem("hy", "Նոր թեմաներ", "New topics"), null);
-    assert.equal(versionProblem("fr", "Nouveaux sujets — bien", "New topics"), "has an em or en dash");
+    assert.equal(versionProblem("ru", "Новые темы — хорошо", "New topics"), "has an em or en dash");
     assert.deepEqual(audienceLangs([{ lang: "ru" }, { lang: "en" }, { lang: "xx" }], "all").sort(), ["en", "ru"]);
     assert.deepEqual(audienceLangs([{ lang: "ru" }], "ru"), ["en", "ru"]);
   });

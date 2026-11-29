@@ -31,7 +31,9 @@ if (STAGING && who !== "justatia_bot") throw new Error(`refusing: staging is for
 if (!STAGING && who === "justatia_bot") throw new Error("refusing: production is not for the TEST bot (put the real bot's token in .env)");
 
 const COMMANDS = commandList("en");
-const others = Object.keys(DICTS).filter((l) => l !== "en");
+// Step 21: French and Armenian were removed; their own commands and descriptions are cleared here.
+const REMOVED = ["fr", "hy"];
+const others = [...new Set([...Object.keys(DICTS), ...REMOVED])].filter((l) => l !== "en");
 
 if (!process.argv.includes("--check")) {
   await tgCall(token, "setChatMenuButton", { menu_button: { type: "web_app", text: t("en", "bot.menu_button"), web_app: { url: APP_URL } } });

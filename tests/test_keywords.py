@@ -333,13 +333,13 @@ class TestBackfill(unittest.TestCase):
 
 
 class TestGlossarySpelling(unittest.TestCase):
-    def test_glossary_has_takaichi_in_four_languages(self):
+    def test_glossary_has_takaichi_in_russian(self):
         g = next(x for x in translate.load_glossary() if "Takaichi" in x["en"])
         self.assertEqual(g["en"][0], "Takaichi")
         self.assertIn("Takaiti", g["en"])
-        self.assertEqual((g["ru"], g["hy"], g["fr"]), ("Такаити", "Տակաիչի", "Takaichi"))
+        self.assertEqual(g["ru"], "Такаити")
         sanae = next(x for x in translate.load_glossary() if "Sanae" in x["en"])
-        self.assertEqual((sanae["ru"], sanae["hy"], sanae["fr"]), ("Санаэ", "Սանաե", "Sanae"))
+        self.assertEqual(sanae["ru"], "Санаэ")
 
     def test_other_spellings_become_the_glossary_spelling(self):
         self.assertEqual(custom.spell_names("Putin and Japanese Prime Minister Takaiti may meet"),

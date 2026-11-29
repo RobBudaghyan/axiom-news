@@ -266,7 +266,7 @@ CREATE INDEX IF NOT EXISTS idx_ai_calls_at ON ai_calls(at);
 CREATE TABLE IF NOT EXISTS custom_topics (
   id           INTEGER PRIMARY KEY AUTOINCREMENT,    -- never reused: old stories keep a deleted topic's tag
   tag          TEXT UNIQUE,                          -- 'c' || id, set right after the insert
-  names        TEXT NOT NULL,                        -- JSON {en, ru, hy, fr}
+  names        TEXT NOT NULL,                        -- JSON {en, ru} (Step 21; older rows may hold hy, fr)
   emoji        TEXT,
   definition   TEXT NOT NULL,                        -- one English sentence for the AI passes
   queries      TEXT NOT NULL,                        -- JSON [{q, ed}] (ed: a key of config/custom_topics.json editions)
@@ -349,6 +349,7 @@ CREATE TABLE IF NOT EXISTS daily_stats (
   digests_sent     INTEGER NOT NULL DEFAULT 0,        -- digests and quiet notes delivered
   digests_failed   INTEGER NOT NULL DEFAULT 0,        -- failed, not counting readers who blocked the bot
   digests_blocked  INTEGER NOT NULL DEFAULT 0,
+  digests_late     INTEGER NOT NULL DEFAULT 0,        -- Step 21: sent more than 10 minutes after their slot
   stories          TEXT,
   languages        TEXT,
   custom_added     INTEGER,                           -- topic checks that added or joined a custom topic

@@ -181,7 +181,8 @@ class Fallback(Base):
     def test_groq_413_splits_the_chunk_instead_of_giving_up(self):
         too_big = ai.AIError("groq", "HTTP 413: Request too large", kind="too_large", status=413)
         groq = FakeProvider("groq", [too_big, self.responder, self.responder])
-        make_job(self.db, FakeProvider("gemini", [RATE_LIMIT]), groq, self.feeds, self.clock).run()
+        make_job(self.db, FakeProvider("gemini", [RATE_LIMIT]), groq, self.feeds, self.clock,
+                 groq_max_chunks_per_run=3).run()
         run = last_run(self.db)
         self.assertEqual((run["status"], run["provider"]), ("ok", "groq"))
         self.assertEqual([len(prompt_items_ids(pr)) for pr in groq.prompts], [4, 2, 2])
@@ -225,10 +226,11 @@ class PendingAndRetry(Base):
         self.assertEqual(set(item_statuses(self.db).values()), {"expired"})
         self.assertEqual(gem.prompts, [])
 
-    def test_pending_younger_than_24h_is_kept(self):
+    def test_pending_younger_than_3h_is_kept(self):
+        """Step 21: 3 h (was 24 h): news that waited longer is skipped, not processed late."""
         make_job(self.db, FakeProvider("gemini", [RATE_LIMIT]), FakeProvider("groq", [GROQ_DOWN]),
                  self.feeds, self.clock).run()
-        self.clock.advance(23)
+        self.clock.advance(2.5)
         make_job(self.db, FakeProvider("gemini", [RATE_LIMIT]), FakeProvider("groq", [GROQ_DOWN]),
                  self.feeds, self.clock).run()
         self.assertEqual(set(item_statuses(self.db).values()), {"pending"})

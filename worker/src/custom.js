@@ -2,7 +2,7 @@
 // "Formula 1"). Topics are SHARED: two readers who add "Colombia" (or "Colombian news") follow one
 // row of custom_topics. A new name is checked ONCE by AI here, in the Worker (owner's choice: the
 // answer in a few seconds): a sensible news topic, not nonsense, offensive or about a private
-// person; its normalised name in four languages, an emoji, a definition for the AI passes, 2-5
+// person; its normalised name in English and Russian (Step 21), an emoji, a definition for the AI passes, 2-5
 // Google News searches and a topic boost cap (0-2). The hourly job (job/custom.py) then searches it.
 //
 // Before any AI call: input checks, the 3-topic limit, 5 checks per reader per day (the owner is
@@ -20,7 +20,7 @@ import { callCost, spendInsert, spendStatement, whyNot, worstCost } from "./spen
 export { TOPICS_CFG };
 const DAY = 86400;
 export const CUSTOM_TAG = /^c\d+$/;
-export const NAME_LANGS = ["en", "ru", "hy", "fr"];
+export const NAME_LANGS = ["en", "ru"];   // Step 21: French and Armenian removed
 const REASON_CODES = ["ok", "nonsense", "offensive", "private_person", "no_news", "too_broad"];
 const MAX_REASON = 160, MAX_NAME = 40, MAX_DEFINITION = 300, MAX_QUERY = 120;
 
@@ -130,8 +130,8 @@ ${mains}
    READER TOPICS:
 ${others}
 4. For an accepted topic (also fill these when SAME AS matches):
-   - names: the short normalised name, 1 to 4 words, no quotes, no emoji, in English, Russian,
-     Armenian and French ("Colombian news" gives Colombia, Колумбия, Կոլումբիա, Colombie).
+   - names: the short normalised name, 1 to 4 words, no quotes, no emoji, in English and Russian
+     ("Colombian news" gives Colombia, Колумбия).
    - emoji: one emoji for the topic (a country's flag, a sport, an object).
    - definition: one English sentence saying which news belongs to this topic and which does not, for
      an AI that sorts news articles into topics.
@@ -189,8 +189,7 @@ export const CHECK_SCHEMA = {
     reason_code: { type: "string", enum: REASON_CODES },
     reason: { type: "string" },
     same_as: { type: "string" },
-    names: { type: "object", properties: { en: { type: "string" }, ru: { type: "string" }, hy: { type: "string" }, fr: { type: "string" } },
-             required: ["en", "ru", "hy", "fr"] },
+    names: { type: "object", properties: { en: { type: "string" }, ru: { type: "string" } }, required: ["en", "ru"] },
     emoji: { type: "string" },
     definition: { type: "string" },
     queries: { type: "array", items: { type: "object", properties: { q: { type: "string" }, ed: { type: "string" } }, required: ["q", "ed"] } },

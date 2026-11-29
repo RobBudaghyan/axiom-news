@@ -14,7 +14,7 @@ import { validZone } from "../src/settings.js";
 import { pauseStatements } from "../scripts/migrate-pause.mjs";
 import { ALL, OWNER, addStory, addUser, fakeD1, mockFetch, yerevan } from "./helpers.mjs";
 
-const DICTS = Object.fromEntries(["en", "ru", "hy", "fr"].map((l) =>
+const DICTS = Object.fromEntries(["en", "ru"].map((l) =>
   [l, JSON.parse(readFileSync(fileURLToPath(new URL(`../../config/i18n/${l}.json`, import.meta.url)), "utf8"))]));
 const read = (p) => readFileSync(fileURLToPath(new URL(`../public/${p}`, import.meta.url)), "utf8");
 const TOKEN = "123456:TEST-token-for-unit-tests";
@@ -30,7 +30,7 @@ async function api(binding, path, id, body) {
     headers: { authorization: `tma ${init}` }, body: JSON.stringify(body) }), env(binding));
   return { status: res.status, body: await res.json() };
 }
-const COL = JSON.stringify({ en: "Colombia", ru: "Колумбия", hy: "Կոլումբիա", fr: "Colombie" });
+const COL = JSON.stringify({ en: "Colombia", ru: "Колумбия" });
 
 describe("Step 16: no Pause, every topic may be off", () => {
   test("allTopicsOff: no main topic and no custom topic switched on", () => {
@@ -165,7 +165,7 @@ describe("Step 16: the Mini App", () => {
 describe("Step 16: texts are short, one idea a line, with emojis", () => {
   const HELP = ["what", "stories", "topics", "times", "lang", "support", "feedback", "privacy"];
   const EMOJI = /^\p{Extended_Pictographic}/u;
-  for (const l of ["en", "ru", "hy", "fr"]) {
+  for (const l of ["en", "ru"]) {
     test(`${l}: each Help section is an emoji title and 2 to 4 short lines`, () => {
       for (const k of HELP) {
         const h = DICTS[l].app[`help_${k}_h`], body = DICTS[l].app[`help_${k}`];

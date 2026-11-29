@@ -12,8 +12,8 @@ const OUT = fileURLToPath(new URL("./shots/", import.meta.url));
 const reset = () => fetch(`${BASE}/__reset`, { method: "POST" });
 
 // name, query, steps in the page before the shot
-// Step 19: all four languages
-const LANGS = ["en", "ru", "fr", "hy"];
+// Step 21: English and Russian
+const LANGS = ["en", "ru"];
 const SHOTS = LANGS.flatMap((l) => [
   [`setup-${l}`, `theme=light&as=new&tg_lang=${l}`, ""],
   [`topics-${l}`, `theme=light&as=new&tg_lang=${l}`, "click('[data-action=setup-next]'); await wait(500);"],

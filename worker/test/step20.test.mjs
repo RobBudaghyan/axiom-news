@@ -126,12 +126,14 @@ describe("Step 20: the topic check's chain", () => {
 });
 
 describe("Step 20: the alert and Admin", () => {
-  test("one alert on a UTC day the paid key spent money, with the amount and why; none on a normal day", async () => {
+  test("Step 21: one alert only on a UTC day the paid key came near its daily cap, with the amount and why", async () => {
     assert.equal(spendAlert([], [], NOW), null);
-    const rows = [{ source: "job", model: EM.model, kind: "batch", usd: 0.012, reason: "gemini-3.5-flash-lite: HTTP 503 x3" },
-                  { source: "worker", model: EM.model, kind: "topic_check", usd: 0.001, reason: "groq: HTTP 429" }];
+    const small = [{ source: "job", model: EM.model, kind: "editor", usd: 0.012, reason: "x" }];
+    assert.equal(spendAlert(small, [], NOW), null);                    // a little paid use: nothing to do, no alert
+    const rows = [{ source: "job", model: EM.model, kind: "editor", usd: 0.075, reason: "gemini-3.5-flash-lite: HTTP 503 x3" },
+                  { source: "worker", model: EM.model, kind: "topic_check", usd: 0.006, reason: "groq: HTTP 429" }];
     const a = spendAlert(rows, [], NOW);
-    assert.match(a.text, /\$0\.0130 so far \(2 calls: batch 1, topic_check 1\)/);
+    assert.match(a.text, /reached its daily limit: \$0\.0810 today \(2 calls: editor 1, topic_check 1\)/);
     assert.match(a.text, /Why: gemini-3.5-flash-lite: HTTP 503 x3/);
     assert.match(a.text, /What to do:/);
     assert.doesNotMatch(a.text, /[\u2013\u2014]/);
@@ -140,7 +142,7 @@ describe("Step 20: the alert and Admin", () => {
 
   test("the hourly tick sends it once (production) and never on staging", async () => {
     const { db, sqlite } = fakeD1();
-    sqlite.prepare("INSERT INTO ai_spend (at, source, model, kind, usd, reason) VALUES (?, 'job', 'm', 'batch', 0.02, 'x')").run(NOW - 600);
+    sqlite.prepare("INSERT INTO ai_spend (at, source, model, kind, usd, reason) VALUES (?, 'job', 'm', 'editor', 0.09, 'x')").run(NOW - 600);
     const sent = [];
     const io = { send: async () => ({}), alert: async (t) => sent.push(t), appUrl: "https://w.test/app/" };
     const hourTs = NOW - (NOW % 3600);

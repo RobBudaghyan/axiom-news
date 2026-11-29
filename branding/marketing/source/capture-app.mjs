@@ -13,7 +13,7 @@ const reset = () => fetch(`${BASE}/__reset`, { method: "POST" });
 const ONLY = process.argv[2];
 const SHOTS = [];
 for (const theme of ["light", "dark"]) {
-  for (const l of ["en", "ru", "fr", "hy"]) {   // Step 19: all four languages
+  for (const l of ["en", "ru"]) {   // Step 21: English and Russian
     SHOTS.push([`settings-${l}-${theme}`, `theme=${theme}&as=friend`, l === "en" ? "" : `click('[data-action=lang][data-value=${l}]'); await wait(900);`]);
     SHOTS.push([`setup-${l}-${theme}`, `theme=${theme}&as=new&tg_lang=${l}`, ""]);
   }

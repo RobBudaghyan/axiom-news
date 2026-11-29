@@ -25,7 +25,7 @@ Nothing here can fail the run: errors are logged and the stories are retried nex
 Worker sends a digest in a reader language only if EVERY story in it has a usable translation;
 otherwise the whole digest goes out in English (never mixed).
 
-    venv/Scripts/python -m job.translate --samples 15 --langs ru,hy,fr     Step 9 quality samples (writes nothing)
+    venv/Scripts/python -m job.translate --samples 15 --langs ru           Step 9 quality samples (writes nothing)
 """
 from __future__ import annotations
 
@@ -87,25 +87,16 @@ UPSERT_SQL = ("INSERT INTO story_translations (story_id, lang, ok, headline, des
               "headline=excluded.headline, description=excluded.description, src=excluded.src, "
               "note=excluded.note, provider=excluded.provider, created_at=excluded.created_at")
 
-SCRIPT = {"ru": re.compile(r"[А-Яа-яЁё]"), "hy": re.compile(r"[Ա-և]"),
-          "fr": re.compile(r"[A-Za-zÀ-ÿ]")}
-# Letters of another alphabet inside the text (seen in the Step 9 samples: a Greek α inside an
-# Armenian place name). Greek is never right; Russian and Armenian take no letter of each other.
-FOREIGN_SCRIPT = {"fr": re.compile(r"[Ͱ-ϿЀ-ӿԱ-և]"),
-                  "ru": re.compile(r"[Ͱ-ϿԱ-և]"),
-                  "hy": re.compile(r"[Ͱ-ϿЀ-ӿ]")}
-# French written without its accents or apostrophes (seen in the Step 9 samples: "le systeme de
-# l ONU"): a longer text with no accented letter at all, or an elided article standing alone.
-FRENCH_ACCENT = re.compile(r"[àâäçéèêëîïôöùûüÿœæ]", re.I)
-FRENCH_NO_APOSTROPHE = re.compile(r"(?<![\w'’])(?:[ldjmnstc]|qu|jusqu|lorsqu|puisqu) (?=[aeiouyhàâéèêîôûAEIOUYHÀÂÉÈÊÎÔÛ])")
+# Step 21: Russian is the only reader language besides English (French and Armenian removed, owner).
+SCRIPT = {"ru": re.compile(r"[А-Яа-яЁё]")}
+# Letters of another alphabet inside the text (Greek or Armenian are never right in Russian).
+FOREIGN_SCRIPT = {"ru": re.compile(r"[Ͱ-ϿԱ-և]")}
 # Owner rule (Step 9): in Russian the word for "digest" is сводка, never дайджест.
 RUSSIAN_DIGEST = re.compile(r"дайджест", re.I)
 # Owner rule (Step 11): Ukraine takes на in Russian (на Украине, на Украину), never в.
 RUSSIAN_V_UKRAINE = re.compile(r"(?<![\w-])[вВ]о?\s+Украин[еу](?!\w)")
-# An Armenian sentence that ends with a colon instead of the Armenian full stop ։.
-ARMENIAN_COLON_END = re.compile(r":(?=\s+[Ա-Ֆ]|\s*$)")
-# Step 20: a Latin word inside Armenian or Russian text that is not in the English (seen: the Polish
-# "że" inside an Armenian sentence, twice). Names like Discord or CNPC are in the English, so they pass.
+# Step 20: a Latin word inside Russian text that is not in the English (seen: the Polish "że" inside a
+# translation). Names like Discord or CNPC are in the English, so they pass.
 LATIN_WORD = re.compile(r"[A-Za-zÀ-ɏ]+")
 # A number with its group or decimal separators: 3,500 / 3 500 / 3.5 / 3,5 all compare as digits.
 NUMBER = re.compile(r"\d+(?:[   .,'’]\d+)*")
@@ -229,8 +220,8 @@ def number_set(text: str) -> set[str]:
     return {re.sub(r"\D", "", m) for m in NUMBER.findall(text or "")}
 
 
-# English number words. A translation may write them as digits ("six drones" -> "6 drones": the
-# Armenian samples did, as Armenian news sites do); that adds no new fact. The other way (a digit
+# English number words. A translation may write them as digits ("six drones" -> "6 drones", as news
+# sites do); that adds no new fact. The other way (a digit
 # in the English written as a word) is still a missing number.
 NUMBER_WORDS = {w: str(n) for n, w in enumerate(
     "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen "
@@ -244,16 +235,6 @@ def number_words(text: str) -> set[str]:
     return {NUMBER_WORDS[w] for w in re.findall(r"[a-z]+", (text or "").lower()) if w in NUMBER_WORDS}
 
 
-def armenian_reformed(text: str) -> str:
-    """Classical "եւ" in the reformed (Soviet-era) spelling used in Armenia: the conjunction and
-    any "եւ" inside a word become "և" (Երեւան -> Երևան), and at the start of a longer word "եվ"
-    (Եւրոպա -> Եվրոպա). The samples mixed both spellings although the prompt asks for reformed."""
-    text = re.sub(r"(?<!\w)Եւ(?!\w)", "Եվ", text)
-    text = re.sub(r"(?<!\w)եւ(?!\w)", "և", text)
-    text = re.sub(r"(?<!\w)([Եե])ւ(?=\w)", lambda m: f"{m.group(1)}վ", text)
-    return re.sub(r"(?<=\w)եւ", "և", text)
-
-
 def glossary_hits(english: str, glossary: list[dict]) -> list[dict]:
     out = []
     for g in glossary:
@@ -263,7 +244,7 @@ def glossary_hits(english: str, glossary: list[dict]) -> list[dict]:
 
 
 def clean_translated_headline(text: str) -> str:
-    return clean_text(text, MAX_HEADLINE).rstrip(".։ ").strip()
+    return clean_text(text, MAX_HEADLINE).rstrip(". ").strip()
 
 
 def check_translation(lang: str, english: dict, raw_head: str, raw_desc: str,
@@ -273,8 +254,6 @@ def check_translation(lang: str, english: dict, raw_head: str, raw_desc: str,
     en_head, en_desc = english_headline(english), english.get("description") or ""
     head = clean_translated_headline(raw_head or "")
     desc = clean_text(raw_desc or "", MAX_DESCRIPTION) if en_desc else ""
-    if lang == "hy":
-        head, desc = armenian_reformed(head), armenian_reformed(ARMENIAN_COLON_END.sub("։", desc))
     problems = []
     if not head:
         problems.append("empty headline")
@@ -290,11 +269,6 @@ def check_translation(lang: str, english: dict, raw_head: str, raw_desc: str,
         problems.append("write сводка, never дайджест")
     if lang == "ru" and RUSSIAN_V_UKRAINE.search(both):   # owner rule: на Украине
         problems.append("write на Украине, never в Украине")
-    if lang == "fr":
-        if len(both) > 80 and not FRENCH_ACCENT.search(both):
-            problems.append("French written without accents")
-        if FRENCH_NO_APOSTROPHE.search(both):
-            problems.append(f"missing apostrophe: '{FRENCH_NO_APOSTROPHE.search(both).group(0)}...'")
     en_len = len(en_head) + len(en_desc)
     if head and en_len and not 0.5 <= len(head + desc) / en_len <= 3:
         problems.append(f"length {len(head + desc)} vs English {en_len}")
@@ -304,7 +278,7 @@ def check_translation(lang: str, english: dict, raw_head: str, raw_desc: str,
     added = tr_nums - en_nums - number_words(f"{en_head}\n{en_desc}")
     if added:
         problems.append(f"number(s) not in the English: {', '.join(sorted(added))}")
-    if lang in ("hy", "ru"):
+    if lang == "ru":
         english_words = {w.casefold() for w in LATIN_WORD.findall(f"{en_head} {en_desc}")}
         stray = sorted({w for w in LATIN_WORD.findall(both)
                         if w.casefold() not in english_words and not re.fullmatch(r"[IVXLC]+", w)})   # Roman numerals pass
@@ -713,7 +687,7 @@ def main(argv: list[str] | None = None) -> int:
         stream.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description="Translate real recent digest stories (writes nothing to D1).")
     parser.add_argument("--samples", type=int, default=15, help="how many of the owner's most recent digest stories")
-    parser.add_argument("--langs", default="ru,hy,fr")
+    parser.add_argument("--langs", default="ru")
     parser.add_argument("--out", default=str(ROOT / "reports" / "data" / "step-09-samples.json"))
     parser.add_argument("--debug-dir", default=None)
     args = parser.parse_args(argv)

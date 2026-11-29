@@ -20,10 +20,11 @@ from job.run import ProviderPlan  # noqa: E402
 from tests.helpers import ROOT, T0, FakeProvider, new_db  # noqa: E402
 
 H = 3600
-LANGS = {"default": "en", "enabled": ["en", "ru", "fr"], "available": ["en", "ru", "hy", "fr"],
-         "english_names": {"en": "English", "ru": "Russian", "hy": "Armenian", "fr": "French"}}
-GLOSSARY = [{"en": ["Pashinyan"], "ru": "Пашинян", "hy": "Փաշինյան", "fr": "Pachinian"},
-            {"en": ["Zelensky"], "ru": "Зеленский", "ru_check": "Зеленск", "fr": "Zelensky"}]
+# Step 21: English and Russian only (French and Armenian removed, owner).
+LANGS = {"default": "en", "enabled": ["en", "ru"], "available": ["en", "ru"],
+         "english_names": {"en": "English", "ru": "Russian"}}
+GLOSSARY = [{"en": ["Pashinyan"], "ru": "Пашинян"},
+            {"en": ["Zelensky"], "ru": "Зеленский", "ru_check": "Зеленск"}]
 DOWN = ai.AIError("gemini", "HTTP 429: quota", kind="rate_limit", status=429)
 
 
@@ -87,26 +88,26 @@ class LanguageFilter(unittest.TestCase):
         add_user(db, 1, "en")
         add_user(db, 2, "ru", paused=1)
         add_user(db, 3, "ru", blocked=1)
-        add_user(db, 4, "hy")              # hidden (not enabled): reads English, nothing translated
+        add_user(db, 4, "hy")              # a removed language (Step 21): reads English, nothing translated
         add_story(db, "Big story")
         tr, calls = make(db, [FakeProvider("gemini", [])])   # any call would fail the test
         self.assertEqual(tr.reader_languages(), [])
         res = tr.run(T0)
         self.assertEqual((res.status, calls, rows(db)), ("skipped", [], {}))
 
-    def test_one_call_per_language_per_run(self):
+    def test_one_call_per_run_for_all_russian_readers(self):
         db = new_db()
         add_user(db, 1, "ru")
         add_user(db, 2, "ru")
-        add_user(db, 3, "fr")
+        add_user(db, 3, "fr")              # a removed language (Step 21): no French call
         for i in range(5):
             add_story(db, f"Story {i}")
-        g = FakeProvider("gemini", [responder(), responder(lang_fn=lambda t: f"Traduction {t}")])
+        g = FakeProvider("gemini", [responder()])
         tr, calls = make(db, [g])
         res = tr.run(T0)
-        self.assertEqual([c[3] for c in calls], ["translate_ru", "translate_fr"])
-        self.assertEqual([len(stories_in(p)) for p in g.prompts], [5, 5])
-        self.assertEqual((len(rows(db, "ru")), len(rows(db, "fr"))), (5, 5))
+        self.assertEqual([c[3] for c in calls], ["translate_ru"])
+        self.assertEqual([len(stories_in(p)) for p in g.prompts], [5])
+        self.assertEqual((len(rows(db, "ru")), len(rows(db, "fr"))), (5, 0))
         self.assertEqual(res.status, "ok")
         self.assertTrue(all(r["ok"] == 1 for r in rows(db).values()))
 
@@ -206,45 +207,26 @@ class Guards(unittest.TestCase):
         self.assertEqual(self.check("Пашинян встретился с Зеленским", "", en=en)[2], [])
         problems = self.check("Пашинян встретился с Зелинским", "", en=en)[2]
         self.assertEqual(problems, ["name Zelensky must be written Зеленский"])
-        self.assertEqual(self.check("Pachinian rencontre Zelensky", "", "fr", en)[2], [])
-        self.assertEqual(self.check("Pashinyan rencontre Zelensky", "", "fr", en)[2],
-                         ["name Pashinyan must be written Pachinian"])
 
     def test_wrong_script_and_empty_text_are_rejected(self):
         en = {"headline": "Talks resume", "summary": "", "description": "Both sides met."}
         self.assertIn("headline is not in ru script", self.check("Talks resume", "Стороны встретились.", en=en)[2])
         self.assertIn("empty description", self.check("Переговоры возобновились", "", en=en)[2])
-        self.assertIn("letters of another alphabet: Снорты", self.check("Reprise des pourparlers", "Стороны", "fr", en)[2])
+        self.assertIn("letters of another alphabet: Ա", self.check("Переговоры возобновились", "Стороны встретились Ա.", en=en)[2])
 
     def test_letters_of_another_alphabet_inside_a_word_are_rejected(self):
         en = {"headline": "Strike in Rakhine state kills 12", "summary": "", "description": ""}
-        self.assertEqual(self.check("Հարված Ռախին նահանգում, զոհվել է 12 մարդ", "", "hy", en)[2], [])
-        self.assertEqual(self.check("Հարված Ռαխին նահանգում, զոհվել է 12 մարդ", "", "hy", en)[2],
+        self.assertEqual(self.check("Удар в штате Ракхайн унёс жизни 12 человек", "", "ru", en)[2], [])
+        self.assertEqual(self.check("Удар в штате Рαкхайн унёс жизни 12 человек", "", "ru", en)[2],
                          ["letters of another alphabet: α"])
-
-    def test_french_without_accents_or_apostrophes_is_rejected(self):
-        en = {"headline": "Silence on Karabakh undermines the UN system", "summary": "",
-              "description": "He said international inaction damages global legal structures."}
-        good = ("Le silence sur le Karabakh sape le système de l'ONU",
-                "Il a déclaré que l'inaction internationale nuit aux structures juridiques mondiales.")
-        self.assertEqual(self.check(*good, "fr", en)[2], [])
-        self.assertIn("French written without accents",
-                      self.check("Le silence sur le Karabakh sape le systeme de l'ONU",
-                                 "Il a declare que l'inaction internationale nuit aux structures juridiques mondiales.",
-                                 "fr", en)[2])
-        self.assertIn("missing apostrophe: 'l ...'",
-                      self.check("Le silence sur le Karabakh sape le système de l ONU", good[1], "fr", en)[2])
 
     def test_an_english_number_word_may_become_digits_but_not_the_other_way(self):
         en = {"headline": "Iran launches six drones at 2 bases", "summary": "", "description": ""}
-        self.assertEqual(self.check("Իրանը 6 անօդաչու է արձակել 2 բազայի ուղղությամբ", "", "hy", en)[2], [])
-        self.assertEqual(self.check("Իրանը 7 անօդաչու է արձակել 2 բազայի ուղղությամբ", "", "hy", en)[2],
+        self.assertEqual(self.check("Иран запустил 6 беспилотников по 2 базам", "", "ru", en)[2], [])
+        self.assertEqual(self.check("Иран запустил 7 беспилотников по 2 базам", "", "ru", en)[2],
                          ["number(s) not in the English: 7"])
         self.assertEqual(self.check("Иран запустил шесть беспилотников по двум базам", "", "ru", en)[2],
                          ["missing number(s) 2"])
-        en6 = {"headline": "Iran launches 6 drones at bases", "summary": "", "description": ""}
-        self.assertEqual(self.check("L'Iran lance six drones contre des bases", "", "fr", en6)[2],
-                         ["missing number(s) 6"])      # French "six" looks like the English word
 
     def test_russian_digest_is_always_svodka(self):
         en = {"headline": "Weekly digest of Armenian news launched", "summary": "", "description": ""}
@@ -263,18 +245,6 @@ class Guards(unittest.TestCase):
                          ["write на Украине, never в Украине"])
         # other words are not touched: "в украинском", "из Украины", "Украине помогли"
         self.assertEqual(self.check("Удары по украинским городам", "Помощь Украине: в украинском МИД.", "ru", en)[2], [])
-
-    def test_armenian_classical_spelling_becomes_reformed(self):
-        self.assertEqual(translate.armenian_reformed("Երեւանը եւ Եւրոպան, Գեւորգ. Եւ նա"),
-                         "Երևանը և Եվրոպան, Գևորգ. Եվ նա")
-        en = {"headline": "Yerevan and Europe", "summary": "", "description": ""}
-        self.assertEqual(self.check("Երեւանը եւ Եւրոպան", "", "hy", en)[0], "Երևանը և Եվրոպան")
-
-    def test_an_armenian_sentence_ending_in_a_colon_gets_the_armenian_full_stop(self):
-        en = {"headline": "Talks resume", "summary": "", "description": "Both sides met. They agreed."}
-        _, desc, problems = self.check("Բանակցությունները վերսկսվել են", "Կողմերը հանդիպել են: Նրանք համաձայնել են:",
-                                       "hy", en)
-        self.assertEqual((desc, problems), ("Կողմերը հանդիպել են։ Նրանք համաձայնել են։", []))
 
     def test_dashes_are_removed_and_the_final_period_dropped(self):
         en = {"headline": "Moscow is the capital", "summary": "", "description": "It is big."}
@@ -304,19 +274,18 @@ class Guards(unittest.TestCase):
 class WholeAnswerRetry(unittest.TestCase):
     def test_an_answer_with_most_stories_rejected_is_asked_again_at_once_with_the_notes(self):
         db = new_db()
-        add_user(db, 1, "fr")
+        add_user(db, 1, "ru")
         for i in range(3):
             add_story(db, f"Talks on the {i} border crossings resumed today in the capital",
                       description="Both delegations met for a long session and agreed on the next steps.")
-        plain = responder(lang_fn=lambda t: f"Les negociations ont repris {t}")         # no accents
-        good = responder(lang_fn=lambda t: f"Les négociations ont repris {t}")
-        g = FakeProvider("gemini", [plain, good])
-        tr, calls = make(db, [g], languages={**LANGS, "enabled": ["en", "fr"]})
+        bad = responder(lang_fn=lambda t: f"Дайджест {t}")          # the owner's rule: сводка, never дайджест
+        g = FakeProvider("gemini", [bad, responder()])
+        tr, calls = make(db, [g])
         res = tr.run(T0)
         self.assertEqual(len(calls), 2)
-        self.assertEqual((res.langs["fr"].ok, res.langs["fr"].rejected), (3, 0))
-        self.assertIn("French written without accents", stories_in(g.prompts[1])[0]["retry_note"])
-        self.assertTrue(all(r["ok"] for r in rows(db, "fr").values()))
+        self.assertEqual((res.langs["ru"].ok, res.langs["ru"].rejected), (3, 0))
+        self.assertIn("write сводка, never дайджест", stories_in(g.prompts[1])[0]["retry_note"])
+        self.assertTrue(all(r["ok"] for r in rows(db, "ru").values()))
 
     def test_a_worse_second_answer_does_not_replace_the_first(self):
         db = new_db()
@@ -463,12 +432,12 @@ class SharedRule(unittest.TestCase):
 class Prompt(unittest.TestCase):
     def test_prompt_and_config_files_load_and_have_no_dash(self):
         p = translate.load_translate_prompt()
-        self.assertEqual(set(p.notes), {"ru", "hy", "fr"})
+        self.assertEqual(set(p.notes), {"ru"})
         self.assertIn("items", p.schema["properties"])
         for path in ("prompts/translate.md", "config/glossary.yaml", "config/languages.json"):
             self.assertNotRegex((ROOT / path).read_text(encoding="utf-8"), "[‒–—―]", path)
         names = translate.load_glossary()
-        self.assertTrue(all(g.get("ru") and g.get("hy") and g.get("fr") for g in names))
+        self.assertTrue(all(g.get("ru") and not (g.keys() & {"hy", "fr"}) for g in names))
 
     def test_only_glossary_names_in_the_batch_go_into_the_prompt(self):
         db = new_db()

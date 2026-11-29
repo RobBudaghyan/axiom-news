@@ -171,15 +171,13 @@ describe("Russian grammar", () => {
     for (const [n, word] of Object.entries(cases)) assert.equal(plural("ru", Number(n), "digest.stories"), word, n);
     assert.equal(pluralCategory("en", 1), "one");
     assert.equal(pluralCategory("en", 0), "other");
-    assert.equal(pluralCategory("fr", 0), "one");
-    assert.equal(pluralCategory("fr", 2), "other");
   });
 
   test("the Mini App uses the same plural rule (its copy of the function is checked here)", () => {
     const src = readFileSync(fileURLToPath(new URL("../public/app/app.js", import.meta.url)), "utf8");
     const body = /function pluralCat\(n\) \{([\s\S]*?)\n  \}\n/.exec(src)[1];
     const appRule = new Function("LANG", "n", body);
-    for (const lang of ["en", "ru", "fr", "hy"]) {
+    for (const lang of ["en", "ru"]) {
       for (let n = 0; n <= 130; n++) assert.equal(appRule(lang, n), pluralCategory(lang, n), `${lang} ${n}`);
     }
   });
@@ -200,16 +198,6 @@ describe("Russian grammar", () => {
       "<p><b>Добрый вечер, Rob</b> · Спокойный период: с 09:30 ничего важного по вашим темам.</p>");
   });
 
-  test("Armenian and French headers", () => {
-    const s = { ...story("Big news", ["armenia"], 8), tr_headline: "Նորություն", tr_description: "Մանրամասներ։" };
-    const first = (text) => text.split("</p>")[0] + "</p>";
-    const hy = planDigest(user("hy"), [s, { ...s, id: nextId++ }], TOPICS, yerevan(20, 5), CONFIG, { lang: "hy" });
-    assert.equal(first(hy.text), "<p><b>Բարի երեկո, Rob</b> · 14:00-ից ի վեր 2 նորություն</p>");
-    assert.equal(hy.button, undefined);
-    const fr = planDigest(user("fr"), [s], TOPICS, yerevan(9, 5), CONFIG, { lang: "fr" });
-    assert.equal(first(fr.text), "<p><b>Bonjour, Rob</b> · 1 actualité depuis 14:00</p>");
-    assert.equal(fr.button, undefined);
-  });
 });
 
 describe("never a mixed-language digest", () => {
