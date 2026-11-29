@@ -1,5 +1,5 @@
 {
-  "_comment": "Step 9: every string a user reads, in English (the fallback for every other language). Keys must exist in en; other languages may only use keys that exist here (worker/test/i18n.test.mjs lists missing and extra keys). {name} style placeholders are filled by code. Plural forms: en/fr/hy one+other, ru one+few+many. Never an em or en dash.",
+  "_comment": "Step 9: every string a user reads, in English (the fallback for every other language). Keys must exist in en; other languages may only use keys that exist here (worker/test/i18n.test.mjs lists missing and extra keys). {name} style placeholders are filled by code. Plural forms: en one+other, ru one+few+many. Never an em or en dash.",
   "digest": {
     "greeting_morning": "Good morning",
     "greeting_afternoon": "Good afternoon",

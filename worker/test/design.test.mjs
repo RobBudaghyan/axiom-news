@@ -11,8 +11,8 @@ import { sendDigestMessage } from "../src/telegram.js";
 import { ALL, OWNER, TOPIC_ROWS, TZ, mockFetch, yerevan } from "./helpers.mjs";
 
 const TOPICS = TOPIC_ROWS.map(([tag, label_en, emoji, sort]) => ({ tag, label_en, emoji, sort, is_default: 1 }));
-const LANG_CODES = ["en", "ru", "hy", "fr"];
-const CYR = /[А-Яа-яЁё]/, ARM = /[Ա-և]/;
+const LANG_CODES = ["en", "ru"];
+const CYR = /[А-Яа-яЁё]/;
 let nextId = 1;
 let fetchMock;
 afterEach(() => fetchMock?.restore());
@@ -25,7 +25,7 @@ function rng(seed) {
 const user = (lang, extra = {}) => ({ id: OWNER, first_name: "Sam", lang, topics: JSON.stringify(ALL), timezone: TZ,
   digest_times: '["09:00","14:00","20:00"]', last_digest_at: yerevan(9), ...extra });
 // Text in each language, about as long as the real translations (Russian ~7% longer than English).
-const WORD = { en: "word", ru: "слово", hy: "բառը", fr: "mot" };
+const WORD = { en: "word", ru: "слово" };
 const say = (lang, n, r) => Array.from({ length: n }, () => WORD[lang]).join(" ") + (r() < 0.3 ? " 1,200 & <b>" : "");
 
 function pool(r, lang, n) {
@@ -45,10 +45,10 @@ function pool(r, lang, n) {
 }
 
 describe("the length cut counts what Telegram counts (Step 11 rich message)", () => {
-  test("200 random digests in en, ru, hy and fr: never over the limit, the estimate never under the real length", () => {
+  test("200 random digests in en and ru: never over the limit, the estimate never under the real length", () => {
     const r = rng(11);
     for (let k = 0; k < 200; k++) {
-      const lang = LANG_CODES[k % 4];
+      const lang = LANG_CODES[k % LANG_CODES.length];
       const list = pool(r, lang, 1 + Math.floor(r() * 40));
       const limit = 600 + Math.floor(r() * 3300);
       const cfg = { ...CONFIG, message_char_limit: limit };
@@ -63,7 +63,7 @@ describe("the length cut counts what Telegram counts (Step 11 rich message)", ()
   test("the estimate is exact up to the count placeholders: one character less and a story goes, a few more and all stay", () => {
     const r = rng(7);
     for (let k = 0; k < 120; k++) {
-      const lang = LANG_CODES[k % 4];
+      const lang = LANG_CODES[k % LANG_CODES.length];
       const picked = pickStories(pool(r, lang, 2 + Math.floor(r() * 6)), ALL, CONFIG)
         .map((s) => (lang === "en" ? s : { ...s, headline: s.tr_headline, summary: s.tr_headline, description: s.tr_description }));
       const opts = { now: yerevan(14, 5), tz: TZ, lastDigestAt: yerevan(9), name: "Sam", lang, topicInfo: topicInfoFrom(TOPICS, lang) };
@@ -110,7 +110,6 @@ describe("every language renders the same design", () => {
       assert.equal(stories.length, plan.storyIds.length);                              // every story has the full shape
       assert.doesNotMatch(T, /<p>\d+\. /);                                             // no numbers
       if (lang === "ru") assert.match(T, CYR);
-      if (lang === "hy") assert.match(T, ARM);
       if (lang !== "en") assert.doesNotMatch(T, /Good evening|stories since/);
     });
   }

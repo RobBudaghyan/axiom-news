@@ -170,7 +170,9 @@ class SpendGuard:
         except Exception:
             return cls(cfg, readable=False, now=clock)
 
-    def why_not(self, worst: float) -> str | None:
+    def why_not(self, worst: float, day_cap: float | None = None) -> str | None:
+        """day_cap (Step 21): a lower daily cap for one kind of work (the editor), so the rest of the
+        day's money stays for the translations."""
         c = self.cfg
         today = time.strftime("%Y-%m-%d", time.gmtime(self.now()))
         if not self.readable:
@@ -179,6 +181,8 @@ class SpendGuard:
             return f"the credits expired on {c['credits_expire']}"
         if self.day + worst > float(c.get("daily_cap_usd", 0)):
             return f"daily cap ${float(c.get('daily_cap_usd', 0)):.2f} (spent ${self.day:.4f} today)"
+        if day_cap is not None and self.day + worst > float(day_cap):
+            return f"editor cap ${float(day_cap):.2f} a day (spent ${self.day:.4f} today; the rest is for translations)"
         if self.month + worst > float(c.get("monthly_cap_usd", 0)):
             return f"monthly cap ${float(c.get('monthly_cap_usd', 0)):.2f} (spent ${self.month:.4f} this month)"
         if self.total + worst > float(c.get("credits_usd", 0)):
@@ -199,11 +203,12 @@ class EmergencyProvider(GeminiProvider):
     The cost of each answer is in CallResult.extra['cost_usd']."""
     name = "gemini_paid"
 
-    def __init__(self, api_key: str, model: str, spend: SpendGuard, **kw):
+    def __init__(self, api_key: str, model: str, spend: SpendGuard, day_cap: float | None = None, **kw):
         kw.setdefault("max_output_tokens", int(spend.cfg.get("max_output_tokens", 12000)))
         kw.setdefault("retry_delays", (5,))
         super().__init__(api_key, model, **kw)
         self.spend = spend
+        self.day_cap = day_cap    # Step 21: the editor's lower cap (None: only the key's own caps)
         self.last_cost = 0.0      # USD of the last call (0 if refused or not billed), read by the job's call log
 
     def worst_cost(self, prompt: str) -> float:
@@ -213,7 +218,7 @@ class EmergencyProvider(GeminiProvider):
 
     def generate(self, prompt: str, schema: dict | None) -> CallResult:
         self.last_cost = 0.0
-        why = self.spend.why_not(self.worst_cost(prompt))
+        why = self.spend.why_not(self.worst_cost(prompt), self.day_cap)
         if why:
             self.spend.refused.append(why)
             raise AIError(self.name, f"emergency key not used: {why}", kind="cap")

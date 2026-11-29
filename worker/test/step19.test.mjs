@@ -1,19 +1,20 @@
-// Step 19: four reader languages (English, Russian, French, Armenian, in that order), bot texts in each,
-// and the Mini App's topic names fitted on one line.
+// Step 19: reader languages with bot texts in each, and the Mini App's topic names fitted on one line.
+// Step 21 (owner): only English and Russian, in that order (French and Armenian removed).
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { DICTS, LANGS, commandList, t } from "../src/i18n.js";
 
-const ORDER = ["en", "ru", "fr", "hy"];
+const ORDER = ["en", "ru"];
 
 describe("Step 19: languages", () => {
-  test("all four are on, in the order English, Russian, French, Armenian, with their flags", () => {
+  test("Step 21: English and Russian are on, in that order, with their flags; no French or Armenian", () => {
     assert.deepEqual(LANGS.enabled, ORDER);
     assert.deepEqual(LANGS.available, ORDER);
     assert.deepEqual(Object.keys(LANGS.flags), ORDER);
-    assert.deepEqual(ORDER.map((l) => LANGS.flags[l]), ["🇬🇧", "🇷🇺", "🇫🇷", "🇦🇲"]);
+    assert.deepEqual(ORDER.map((l) => LANGS.flags[l]), ["🇬🇧", "🇷🇺"]);
     assert.deepEqual(Object.keys(LANGS.names), ORDER);
+    assert.deepEqual(Object.keys(DICTS), ORDER);
   });
 
   test("every language has its own commands, menu label, description (512 max) and about (120 max), no dash", () => {
@@ -33,7 +34,7 @@ describe("Step 19: languages", () => {
     }
   });
 
-  test("the language buttons span 3 of 6 columns: two a row, so four make a 2x2 grid", () => {
+  test("the language buttons span 3 of 6 columns: English and Russian share one row", () => {
     const js = readFileSync(new URL("../public/app/app.js", import.meta.url), "utf8");
     assert.match(js, /<button class="b s3" role="radio"[^`]*data-action="lang"/);
   });

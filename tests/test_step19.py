@@ -84,7 +84,7 @@ class MainTopics(unittest.TestCase):
             self.assertNotIn("russia", text)
 
     def test_dictionaries(self):
-        for lang in ("en", "ru", "fr", "hy"):
+        for lang in ("en", "ru"):   # Step 21: French and Armenian removed
             d = json.loads((ROOT / "config" / "i18n" / f"{lang}.json").read_text(encoding="utf-8"))
             self.assertEqual(list(d["topics"]), ORDER, lang)
             self.assertNotRegex(d["bot"]["description"], "Russia|Россия|Russie|Ռուսաստան")

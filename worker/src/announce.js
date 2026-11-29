@@ -16,7 +16,7 @@ import { errorStatement } from "./db.js";
 
 export const ANNOUNCE = { max_chars: 2000, per_tick: 25 };
 const DASH = /[‒–—―]/g;
-const LANG_NAMES = { en: "English", ru: "Russian", hy: "Armenian", fr: "French" };
+const LANG_NAMES = { en: "English", ru: "Russian" };
 
 // One line of cleaning for every version: no em or en dash (owner rule), no control characters,
 // at most two line breaks in a row.
@@ -26,7 +26,7 @@ export function cleanText(raw) {
 }
 
 const numbers = (s) => (String(s).match(/\d+(?:[.,]\d+)*/g) ?? []).map((n) => n.replace(/,/g, "")).sort().join(" ");
-const ALPHABET = { ru: /[Ѐ-ӿ]/, hy: /[԰-֏]/, fr: /[a-zà-ÿ]/i, en: /[a-z]/i };
+const ALPHABET = { ru: /[Ѐ-ӿ]/, en: /[a-z]/i };
 
 // Why a version cannot be used as it is, or null.
 export function versionProblem(lang, text, english) {

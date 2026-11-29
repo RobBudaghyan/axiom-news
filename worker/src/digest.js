@@ -372,7 +372,7 @@ export const LAYOUT = RICH;
 const layoutOf = (opts) => opts.layout ?? LAYOUT;
 
 // topics: rows of the D1 `topics` table. Returns {tag: {label, emoji}}, labels in `lang` (Step 9).
-// Step 13: rows of custom topics carry `names` (JSON {en, ru, hy, fr}, written by the AI check).
+// Step 13: rows of custom topics carry `names` (JSON {en, ru}; older rows may also hold hy and fr, unused since Step 21).
 export function topicInfoFrom(topics, lang = "en") {
   const out = {};
   for (const x of topics ?? []) {

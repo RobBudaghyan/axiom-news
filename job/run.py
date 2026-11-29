@@ -138,12 +138,13 @@ class PlanList(list):
     strong chain for translations (`translate`, never Groq), the emergency key's SpendGuard and the
     run's retry budget. Plain lists still work where only the main chain is needed (tests)."""
 
-    def __init__(self, plans=(), translate=None, spend=None, budget=None, forced=""):
+    def __init__(self, plans=(), translate=None, spend=None, budget=None, forced="", free_key=None):
         super().__init__(plans)
         self.translate = translate if translate is not None else [p for p in plans if p.provider.name != "groq"]
         self.spend = spend
         self.budget = budget
         self.forced = forced
+        self.free_key = free_key   # Step 21: the main Gemini key's state, written to meta.main_key each run
 
 
 def degraded_order(items: list[dict], followed: set[str], source_topics: dict[str, list[str]]) -> list[dict]:
@@ -321,26 +322,19 @@ class Job:
         just that chunk on. An answer that covers only part of its chunk is kept, and the
         skipped items are sent once more (then handed on)."""
         queue = pending
-        failed_ids: set[int] = set()      # Step 20: items whose call failed on the last free provider
         for n_plan, plan in enumerate(self.plans):
             if not queue:
                 break
-            waiting: list[dict] = []
             if plan.paid:
-                # Step 20: the emergency key only for items every free option FAILED on; items a free
-                # provider had no time or calls left for are not failures: they wait for the next run.
-                waiting = [i for i in queue if i["id"] not in failed_ids]
-                queue = [i for i in queue if i["id"] in failed_ids]
-                if not queue:
-                    queue = waiting
-                    continue
+                # Step 21: never the paid key for pass 1. In the audit pass 1 spent the whole $0.10 by
+                # 01:09 UTC every day and translations got nothing; what Groq cannot take waits (3 h).
+                continue
             if n_plan > 0:
                 queue = degraded_order(queue, self.followed_topics(), self.source_topics())
             p = plan.provider
             fixed = ai.estimate_tokens(self.render([], self.load_existing(now, plan.existing_max), now))
             work = [(c, False) for c in ai.make_chunks(queue, plan.budget_tokens, fixed)]
             leftover: list[dict] = []
-            failed_now: set[int] = set()
             calls = 0
             while work:
                 chunk, retried = work.pop(0)
@@ -369,13 +363,10 @@ class Job:
                         work.insert(0, (chunk, True))
                     elif exc.kind in CONTENT_FAILURES:
                         leftover.extend(chunk)
-                        failed_now.update(i["id"] for i in chunk)
                     else:                       # provider is down/limited: hand the rest on
                         leftover.extend(chunk)
-                        failed_now.update(i["id"] for i in chunk)
                         for rest, _ in work:
                             leftover.extend(rest)
-                            failed_now.update(i["id"] for i in rest)
                         work = []
                     continue
                 self._log_call(p, True, len(chunk), res, None)
@@ -388,16 +379,13 @@ class Job:
                                            f"items; {'handing them on' if retried else 'resending them'}")
                     if retried:
                         leftover.extend(missing)
-                        failed_now.update(i["id"] for i in missing)
                     else:
                         work.insert(0, (missing, True))
                 else:   # a few skipped items count as not news (items_unaccounted)
                     self.apply(stories, chunk, existing, not_news, now, stats)
                 if plan.label not in stats.providers:
                     stats.providers.append(plan.label)
-            if not plan.paid:
-                failed_ids = failed_now
-            queue = leftover + waiting
+            queue = leftover
         return queue
 
     def followed_topics(self) -> set[str]:
@@ -846,6 +834,12 @@ class Job:
              stats.editor.status if stats.editor else None,
              stats.editor.candidates if stats.editor else None,
              stats.editor.merged if stats.editor else None, run_id])]
+        free_key = getattr(self.plans, "free_key", None)
+        if free_key is not None:
+            # Step 21: the Worker alerts the owner when the main key is refused (402 for 6 days went unnoticed)
+            stmts.append(("INSERT INTO meta (key, value) VALUES ('main_key', ?) "
+                          "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                          [json.dumps({"dead": free_key.dead, "at": int(self.clock())}, separators=(",", ":"))]))
         if self.feed_health is not None:
             stmts.append(("INSERT INTO meta (key, value) VALUES ('feed_health', ?) "
                           "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -935,7 +929,7 @@ def build_from_env(env: dict[str, str], settings: Settings, budget_cfg: dict | N
                    now: int | None = None) -> tuple[D1, "PlanList"]:
     """Step 20: the chain from config/ai_budget.json. Pass 1, editor, keywords: each free Gemini model,
     Groq's models in rotation, then the emergency key (only if every free option failed for a call,
-    under hard caps). Translations: the strong free models, then the emergency key's translation
+    under hard caps; Step 21: never for pass 1, and the editor only under `editor_cap_usd`). Translations: the strong free models, then the emergency key's translation
     models; never Groq."""
     missing = [k for k in ("GEMINI_API_KEY", "GROQ_API_KEY", "CLOUDFLARE_ACCOUNT_ID", "D1_DATABASE_ID",
                            "CLOUDFLARE_D1_TOKEN") if not env.get(k)]
@@ -977,7 +971,10 @@ def build_from_env(env: dict[str, str], settings: Settings, budget_cfg: dict | N
     if env.get("GEMINI_EMERGENCY_API_KEY") and em and not force["nopaid"]:
         spend = chain.SpendGuard.load(db, em, now)
         paid_key = ai.KeyState("paid")
-        plans.append(ProviderPlan(chain.EmergencyProvider(env["GEMINI_EMERGENCY_API_KEY"], em["model"], spend, key=paid_key),
+        # Step 21: this plan serves the editor and keywords only (pass 1 skips paid plans), under a lower day
+        # cap so the translations keep the rest of the day's money
+        plans.append(ProviderPlan(chain.EmergencyProvider(env["GEMINI_EMERGENCY_API_KEY"], em["model"], spend, key=paid_key,
+                                                          day_cap=em.get("editor_cap_usd")),
                                   settings.emergency_chunk_tokens, settings.existing_max,
                                   max_chunks=settings.emergency_max_chunks, label="emergency", paid=True))
         for m in em.get("translate_models") or [em["model"]]:
@@ -985,6 +982,7 @@ def build_from_env(env: dict[str, str], settings: Settings, budget_cfg: dict | N
                                                 settings.gemini_max_input_tokens, settings.existing_max, max_chunks=1,
                                                 label=f"emergency:{m}", paid=True))
     plans.translate = translate_plans
+    plans.free_key = free_key
     plans.spend = spend
     plans.budget = budget
     return db, plans

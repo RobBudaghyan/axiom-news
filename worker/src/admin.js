@@ -28,6 +28,55 @@ const MODELS_SQL = `SELECT provider, model, coalesce(kind, 'batch') AS kind,
   count(*) AS calls_7d, sum(ok) AS ok_7d, sum(input_tokens) AS in_7d, sum(output_tokens) AS out_7d
 FROM ai_calls WHERE at >= ?2 GROUP BY provider, model, coalesce(kind, 'batch') ORDER BY calls_7d DESC`;
 
+// Step 21 (owner): one health line a day for the last HEALTH_DAYS UTC days: runs on time, digests on
+// time, translations held, paid spend. A run is on time when it starts within 10 minutes of :07.
+export const HEALTH_DAYS = 7;
+export const RUN_ON_TIME = [7 * 60, 17 * 60];   // seconds after the hour
+const DAY_SQL = (col) => `strftime('%Y-%m-%d', ${col}, 'unixepoch')`;
+export function healthStatements(now) {
+  const from = Math.floor(now / DAY) * DAY - (HEALTH_DAYS - 1) * DAY;
+  const fromDay = new Date(from * 1000).toISOString().slice(0, 10);
+  return [
+    { sql: `SELECT ${DAY_SQL("started_at")} AS day, count(*) AS runs, ` +
+           `sum((started_at % 3600) BETWEEN ?2 AND ?3) AS on_time, sum(status = 'ok') AS full FROM job_runs ` +
+           `WHERE started_at >= ?1 GROUP BY day`, params: [from, ...RUN_ON_TIME] },
+    { sql: "SELECT day, digests_sent AS sent, digests_failed AS failed, digests_late AS late FROM daily_stats WHERE day >= ?1",
+      params: [fromDay] },
+    { sql: `SELECT ${DAY_SQL("at")} AS day, count(*) AS n FROM errors WHERE component = 'digest' AND at >= ?1 ` +
+           "AND message LIKE 'language fallback%' GROUP BY day", params: [from] },
+    { sql: `SELECT ${DAY_SQL("at")} AS day, count(*) AS n FROM digest_holds WHERE at >= ?1 GROUP BY day`, params: [from] },
+    { sql: `SELECT ${DAY_SQL("at")} AS day, sum(usd) AS usd FROM ai_spend WHERE at >= ?1 GROUP BY day`, params: [from] },
+  ];
+}
+
+// Pure: one row a day, today first. The runs expected today are the :07 starts already passed.
+export function healthDays([runs = [], stats = [], english = [], holds = [], spend = []] = [], now) {
+  const by = (rows) => new Map(rows.map((r) => [r.day, r]));
+  const R = by(runs), S = by(stats), E = by(english), Hd = by(holds), P = by(spend);
+  const today0 = Math.floor(now / DAY) * DAY;
+  const out = [];
+  for (let i = 0; i < HEALTH_DAYS; i++) {
+    const start = today0 - i * DAY;
+    const day = new Date(start * 1000).toISOString().slice(0, 10);
+    const passed = now - start;
+    const expected = i > 0 ? 24 : passed >= RUN_ON_TIME[0] ? Math.min(24, Math.floor((passed - RUN_ON_TIME[0]) / H) + 1) : 0;
+    const r = R.get(day), s = S.get(day);
+    const row = {
+      day, expected_runs: expected, runs: num(r?.runs), runs_on_time: Math.min(expected, num(r?.on_time)), runs_full: num(r?.full),
+      digests: num(s?.sent), digests_late: num(s?.late), digests_failed: num(s?.failed),
+      english: num(E.get(day)?.n), held: num(Hd.get(day)?.n), paid: num(P.get(day)?.usd),
+    };
+    const late = row.digests_late + row.digests_failed;
+    row.level = row.runs_on_time < row.expected_runs - 2 || late >= 3 ? "bad"
+      : row.runs_on_time < row.expected_runs || late || row.english || row.held || row.paid > 0 || row.runs_full < row.runs ? "warn" : "ok";
+    row.line = `Runs ${row.runs_on_time}/${row.expected_runs} on time (${row.runs_full} full) · ` +
+      `Digests ${row.digests - row.digests_late}/${row.digests + row.digests_failed} on time · ` +
+      `Held ${row.held}${row.english ? ` (${row.english} in English)` : ""} · Paid $${row.paid.toFixed(2)}`;
+    out.push(row);
+  }
+  return out;
+}
+
 export function adminStatements(now) {
   const dayStart = Math.floor(now / DAY) * DAY;
   return [
@@ -36,7 +85,7 @@ export function adminStatements(now) {
     { sql: RUN_STATS_SQL, params: [now - DAY] },
     { sql: RUN_STATS_SQL, params: [now - 7 * DAY] },
     { sql: MODELS_SQL, params: [now - DAY, now - 7 * DAY] },
-    { sql: "SELECT key, value FROM meta WHERE key IN ('feed_health', 'last_alert_at', 'last_alert_text', 'd1_worker', 'cf_usage', 'digest_day')", params: [] },
+    { sql: "SELECT key, value FROM meta WHERE key IN ('feed_health', 'last_alert_at', 'last_alert_text', 'd1_worker', 'cf_usage', 'digest_day', 'main_key')", params: [] },
     { sql: "SELECT id, first_name, timezone, digest_times, blocked, last_digest_at, next_digest_at, created_at, lang, " +
            // Step 16: no Pause; "all off" = no main topic and no custom topic switched on
            "(coalesce(topics, '[]') = '[]' AND NOT EXISTS (SELECT 1 FROM custom_follows f WHERE f.user_id = users.id AND f.enabled = 1)) AS all_off " +
@@ -73,6 +122,7 @@ export function adminStatements(now) {
     spendStatement(now),
     { sql: "SELECT id, started_at, finished_at, status, provider, items_pending_in, items_left_pending, stories_created " +
            "FROM job_runs ORDER BY id DESC LIMIT 12", params: [] },
+    ...healthStatements(now),   // Step 21: the daily health lines
   ];
 }
 
@@ -128,7 +178,8 @@ export function feedReport(health, now, cfg = CONFIG) {
 
 export function shapeAdmin(rows, now, cfg = CONFIG) {
   const [[last], [lastOk], [s24], [s7], models, metaRows, users, errors, [jobD1], sizes = [],
-         readers = [], translated = [], trCalls = [], fallbacks = [], holds = [], [today0] = [], [spend0] = [], runs = []] = rows;
+         readers = [], translated = [], trCalls = [], fallbacks = [], holds = [], [today0] = [], [spend0] = [], runs = [],
+         ...healthRows] = rows;
   const sizeOf = new Map(sizes.map((r) => [r.user_id, r]));
   const meta = Object.fromEntries(metaRows.map((r) => [r.key, r.value]));
 
@@ -180,7 +231,12 @@ export function shapeAdmin(rows, now, cfg = CONFIG) {
       last_ok_at: lastOk?.started_at ?? null,
       trigger: { on_time: onTime, last_started_at: last?.started_at ?? null },
       alert,
+      main_key: (() => {   // Step 21: the job's last word on the main Gemini key (meta.main_key)
+        const k = jsonOr(meta.main_key, null);
+        return k ? { dead: k.dead ?? null, at: num(k.at) } : null;
+      })(),
     },
+    days: healthDays(healthRows, now),   // Step 21
     stats: {
       "24h": statsRow(s24), "7d": statsRow(s7),
       models: models.map((m) => ({
@@ -275,6 +331,7 @@ export function adminSummary(A, now) {
   for (const p of h.problems) add(/failed|never finished|No successful/.test(p) ? 2 : 1, p);
   if (h.last_run?.status === "partial") add(1, "The last news job was only partly done.");
   if (h.alert) add(1, "An alert was sent in the last 24 hours.");
+  if (h.main_key?.dead && now - h.main_key.at <= 3 * H) add(2, `The main Gemini key is refused (${h.main_key.dead}): a new free key is needed.`);
 
   const lim = adminLimits(A);
   for (const [k, name] of [["writes", "D1 writes"], ["reads", "D1 reads"]]) {

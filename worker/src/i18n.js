@@ -5,11 +5,9 @@
 import LANGS from "../../config/languages.json" with { type: "json" };
 import EN from "../../config/i18n/en.json" with { type: "json" };
 import RU from "../../config/i18n/ru.json" with { type: "json" };
-import HY from "../../config/i18n/hy.json" with { type: "json" };
-import FR from "../../config/i18n/fr.json" with { type: "json" };
 
 export { LANGS };
-export const DICTS = { en: EN, ru: RU, fr: FR, hy: HY };   // Step 19: the order users see
+export const DICTS = { en: EN, ru: RU };   // the order users see (Step 21: French and Armenian removed)
 
 // Owner rule: never an em dash (nor an en dash, a figure dash or a horizontal bar), in any language.
 export const FORBIDDEN = /[‒–—―]/;
@@ -40,8 +38,7 @@ export function t(lang, key, vars) {
 }
 
 // CLDR plural categories for the forms our dictionaries use: Russian one/few/many
-// (1 история, 2 истории, 5 историй, 11 историй, 21 история), French and Armenian one for 0 and 1,
-// English one for 1 only.
+// (1 история, 2 истории, 5 историй, 11 историй, 21 история), English one for 1 only.
 export function pluralCategory(lang, n) {
   const i = Math.abs(Math.trunc(n));
   if (lang === "ru") {
@@ -50,7 +47,6 @@ export function pluralCategory(lang, n) {
     if (a >= 2 && a <= 4 && (b < 12 || b > 14)) return "few";
     return "many";
   }
-  if (lang === "fr" || lang === "hy") return i <= 1 ? "one" : "other";
   return i === 1 ? "one" : "other";
 }
 

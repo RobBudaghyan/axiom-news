@@ -124,13 +124,13 @@ function seed() {
   // preview can show "joined", plus a day of its searches for Admin
   sqlite.prepare("INSERT INTO custom_topics (id, tag, names, emoji, definition, queries, boost_max, aliases, created_by, created_at, searched_at) " +
     "VALUES (1, 'c1', ?, '🏎️', 'Formula 1 racing: races, drivers, teams and rules.', ?, 2, '[]', 102, ?, ?)")
-    .run(JSON.stringify({ en: "Formula 1", ru: "Формула-1", hy: "Ֆորմուլա 1", fr: "Formule 1" }),
+    .run(JSON.stringify({ en: "Formula 1", ru: "Формула-1" }),
       JSON.stringify([{ q: "Formula 1", ed: "en" }, { q: "F1 Grand Prix", ed: "en_gb" }]), now - 3 * 86400, now - 1200);
   sqlite.prepare("INSERT INTO custom_follows (user_id, topic_id, at) VALUES (102, 1, ?), (105, 1, ?)").run(now - 3 * 86400, now - 2 * 86400);
   // Step 18: a custom topic its only follower switched off (Admin hides it: "1 hidden")
   sqlite.prepare("INSERT INTO custom_topics (id, tag, names, emoji, definition, queries, boost_max, aliases, created_by, created_at) " +
     "VALUES (2, 'c2', ?, '🏏', 'Cricket: matches, players and tournaments.', '[]', 0, '[]', 103, ?)")
-    .run(JSON.stringify({ en: "Cricket", ru: "Крикет", hy: "Կրիկետ", fr: "Cricket" }), now - 2 * 86400);
+    .run(JSON.stringify({ en: "Cricket", ru: "Крикет" }), now - 2 * 86400);
   sqlite.prepare("INSERT INTO custom_follows (user_id, topic_id, at, enabled) VALUES (103, 2, ?, 0)").run(now - 2 * 86400);
   // Step 18: today's deliveries so far (Admin's key numbers)
   sqlite.prepare("INSERT INTO meta (key, value) VALUES ('digest_day', ?)").run(JSON.stringify({

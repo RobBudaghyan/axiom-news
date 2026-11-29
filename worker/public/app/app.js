@@ -15,7 +15,7 @@
     if (v === undefined) v = look(L10N.dicts.en, key);
     return typeof v === "string" ? fill(v, vars) : key;
   }
-  // Same plural rules as worker/src/i18n.js: Russian one/few/many, French and Armenian 0-1 singular.
+  // Same plural rules as worker/src/i18n.js: Russian one/few/many, English one for 1 only.
   function pluralCat(n) {
     const i = Math.abs(Math.trunc(n));
     if (LANG === "ru") {
@@ -23,7 +23,6 @@
       if (a === 1 && b !== 11) return "one";
       return a >= 2 && a <= 4 && (b < 12 || b > 14) ? "few" : "many";
     }
-    if (LANG === "fr" || LANG === "hy") return i <= 1 ? "one" : "other";
     return i === 1 ? "one" : "other";
   }
   function trn(key, count, vars = {}) {
@@ -935,6 +934,12 @@
       kpi(N.last_run ? hm(N.last_run.at, tz) : "None", N.last_run ? `Last run · ${st[0]}` : "Last run", N.last_run && st[1] !== "mute" ? st[1] : "") +
       kpi(N.next_run_at ? `~${hm(N.next_run_at, tz)}` : A.env === "staging" ? "No job" : "None", "Next run")}</div>`;
     const top = `<section class="section"><div class="group">${status}${kpis}</div></section>`;
+    // Step 21 (owner): one health line a day (UTC): runs on time, digests on time, translations held, paid spend
+    const DAYLV = { ok: ["OK", ""], warn: ["Look", "warn"], bad: ["Bad", "bad"] };
+    const dayName = (d, i) => (i === 0 ? "Today" : i === 1 ? "Yesterday" : new Date(`${d}T12:00:00Z`).toUTCString().slice(0, 11));
+    const days = (A.days || []).length ? section("Last 7 days (UTC)", A.days.map((d, i) => row({ title: esc(dayName(d.day, i)),
+      sub: esc(d.line), right: d.level === "ok" ? mute(DAYLV.ok[0]) : badge(DAYLV[d.level][0], DAYLV[d.level][1]), attrs: `data-day="${esc(d.day)}"` })).join(""),
+      "A run is on time when it starts by :17. Full: the run did all of its work. Held: stories waiting for a translation.", 'id="days"') : "";
 
     const actions = row({ icon: I.send, tile: true, title: "Send me a digest now", sub: "A real digest from the current pool", tag: "button",
       cls: "action tap", attrs: `data-action="digest-now" ${S.busy.digest ? "disabled" : ""}`, right: S.busy.digest ? '<span class="spinner spin-sm"></span>' : "" })
@@ -1092,7 +1097,7 @@
 
     // Step 15: the announcement tool (write in English, AI translates, edit, preview to yourself, send)
     const AN = A.announce || { recent: [], languages: ["en"], enabled: ["en"] };
-    const LNAME = { en: "English", ru: "Russian", hy: "Armenian", fr: "French" };
+    const LNAME = { en: "English", ru: "Russian" };
     const cur = AN.recent.find((x) => x.status === "draft" || x.status === "previewed");
     const announce = () => {
       const aud = S.annAudience || "all";
@@ -1157,6 +1162,7 @@
     return `${envBadge}<div class="updated"><span>Updated ${esc(hm(A.now, tz))}</span>${S.adminLoading ? '<span class="spinner spin-sm"></span>'
       : '<button class="link" data-action="refresh" style="font-size:13px">Refresh</button>'}</div>
       ${top}
+      ${days}
       ${section("Actions", actions, "Both ask before they run.", 'id="actions"')}
       ${limits}
       <div class="adm-list" id="adm-list">

@@ -23,6 +23,7 @@ WHERE t.tag IS NOT NULL AND f.enabled = 1 AND f.user_id IN (SELECT id FROM users
 ORDER BY f.at, t.id`;
 const TOPICS_SQL = "SELECT tag, label_en, emoji, sort, is_default FROM topics ORDER BY sort";
 const GIVE_UP_S = 3600;   // a slot that keeps failing for an hour is skipped
+export const DIGEST_LATE_S = 600;   // Step 21: a digest sent more than 10 minutes after its slot counts as late (Admin)
 
 // A digest that went out wholly in English because NONE of its stories had a translation into the
 // reader's language yet (Step 10; in Step 9 one missing story was enough). Logged in `errors`
@@ -97,7 +98,7 @@ export async function runTick(db, io, now, opts = {}, cfg = CONFIG) {
   const [guardCounts, guardMeta, spendRows, spendMeta] = guard ? got.slice(after, after + 4) : [];
   const watchGot = watch ? got.slice(after + (guard ? 4 : 0), after + (guard ? 4 : 0) + 2) : null;
   const writes = [];
-  const out = { due: due.length, sent: 0, quiet: 0, blocked: 0, failed: 0, stories: 0, cut: 0, alert: false };
+  const out = { due: due.length, sent: 0, quiet: 0, blocked: 0, failed: 0, stories: 0, cut: 0, late: 0, alert: false };
 
   const mine = new Map();
   for (const r of custom) {
@@ -146,6 +147,7 @@ export async function runTick(db, io, now, opts = {}, cfg = CONFIG) {
         continue;   // otherwise retried at the next tick
       }
       out.sent++;
+      if (now - Number(user.next_digest_at) > DIGEST_LATE_S) out.late++;
       if (!plan.stories.length) out.quiet++;
       if (plan.fallback) out.lang_fallback = (out.lang_fallback ?? 0) + 1;   // never mixed: wholly English
       if (plan.heldIds?.length) out.held = (out.held ?? 0) + plan.heldIds.length;   // Step 10

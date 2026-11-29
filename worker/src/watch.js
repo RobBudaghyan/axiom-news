@@ -3,7 +3,7 @@
 // ALERTS. No regular reports. Every alert kind reaches the owner at most once a UTC day (meta
 // `alert_days`: {kind: day}), and every text ends with one "What to do:" line. Kinds:
 //   job_failed, job_stuck, no_run  (health.js: the hourly news job)
-//   digests_failing, feeds_down, google_blocked  (here, checked on the hourly tick)
+//   digests_failing, feeds_down, google_blocked, main_key  (here, checked on the hourly tick)
 //   d1, cpu  (usage.js, its own daily state)   ai_guard  (custom.js guardAlert, its own daily key)
 //
 // DAILY STATS. One row per finished UTC day in `daily_stats`, never pruned. The first hourly tick
@@ -20,6 +20,7 @@ export const DIGEST_FAIL_SHARE = 0.2;      // at least this share of today's att
 export const FEED_DOWN_RUNS = 3;           // a feed counts as down after this many failed runs in a row
 export const FEEDS_DOWN_MIN = 10;          // alert when this many are down at once
 export const GOOGLE_SILENT_S = 24 * 3600;  // no custom-topic search answered for a whole day
+export const MAIN_KEY_FRESH_S = 3 * 3600;  // Step 21: the job's last word on the main key counts for 3 h
 
 const put = (key, value) => ({
   sql: "INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -39,7 +40,7 @@ export function dueAlerts(candidates, metaRows, now) {
 
 // The hourly checks' reads (production's hourly tick).
 export const WATCH_STATEMENTS = (now) => [
-  { sql: "SELECT key, value FROM meta WHERE key IN ('digest_day', 'feed_health', ?1, ?2)", params: [ALERT_DAYS_KEY, STATS_DAY_KEY] },
+  { sql: "SELECT key, value FROM meta WHERE key IN ('digest_day', 'feed_health', 'main_key', ?1, ?2)", params: [ALERT_DAYS_KEY, STATS_DAY_KEY] },
   // custom topics with an active follower, and when Google last answered a search for any of them
   { sql: "SELECT count(*) AS topics, max(searched_at) AS last FROM custom_topics t WHERE t.tag IS NOT NULL AND EXISTS " +
          "(SELECT 1 FROM custom_follows f JOIN users u ON u.id = f.user_id WHERE f.topic_id = t.id AND f.enabled = 1 AND u.blocked = 0)",
@@ -64,6 +65,13 @@ export function watchCandidates([metaRows, [custom = {}] = []], now) {
     const names = down.slice(0, 6).map(([k]) => k).join(", ") + (down.length > 6 ? ` and ${down.length - 6} more` : "");
     out.push({ kind: "feeds_down", text: alertText(`${down.length} feeds have failed ${FEED_DOWN_RUNS} news runs in a row (${names}).`,
       "open Admin > Feeds; when many fail at once it is usually GitHub's network and clears by itself, otherwise switch the dead ones off in config/sources.yaml.") });
+  }
+  // Step 21: the main Gemini key refused (HTTP 402 "prepayment credits are depleted" went on for 6 days
+  // with no alert of its own). The hourly job writes meta.main_key {dead, at} each run.
+  const mk = parse(M.main_key, null);
+  if (mk?.dead && now - Number(mk.at ?? 0) <= MAIN_KEY_FRESH_S) {
+    out.push({ kind: "main_key", text: alertText(`the main Gemini key is refused (${mk.dead}). The news runs on the small free backup, so digests are thinner, news is later and translations wait.`,
+      "make a new key in AI Studio in a project with NO billing (Free tier), put it in .env as GEMINI_API_KEY and ask Claude Code to copy it with set_secrets.py (OWNER_GUIDE.md, \"Main Gemini key\").") });
   }
   const topics = Number(custom.topics ?? 0), last = custom.last == null ? null : Number(custom.last);
   if (topics > 0 && last != null && now - last >= GOOGLE_SILENT_S) {
@@ -130,10 +138,11 @@ export const statsDoneWrite = (day) => put(STATS_DAY_KEY, day);
 // Live: a digest tick's delivered and failed counts, added to today's row.
 export function digestStatsStatement(out, now) {
   return {
-    sql: "INSERT INTO daily_stats (day, digests_sent, digests_failed, digests_blocked) VALUES (?1, ?2, ?3, ?4) " +
+    sql: "INSERT INTO daily_stats (day, digests_sent, digests_failed, digests_blocked, digests_late) VALUES (?1, ?2, ?3, ?4, ?5) " +
          "ON CONFLICT(day) DO UPDATE SET digests_sent = digests_sent + excluded.digests_sent, " +
-         "digests_failed = digests_failed + excluded.digests_failed, digests_blocked = digests_blocked + excluded.digests_blocked",
-    params: [utcDay(now), out.sent, out.failed - out.blocked, out.blocked],
+         "digests_failed = digests_failed + excluded.digests_failed, digests_blocked = digests_blocked + excluded.digests_blocked, " +
+         "digests_late = digests_late + excluded.digests_late",   // Step 21
+    params: [utcDay(now), out.sent, out.failed - out.blocked, out.blocked, out.late ?? 0],
   };
 }
 

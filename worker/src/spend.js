@@ -93,20 +93,23 @@ export function spendAlertStatements(now) {
   ];
 }
 
-// One alert to the owner on any UTC day the emergency key spent money: the amount and why.
+// Step 21: one alert to the owner only on a UTC day the emergency key came near its daily cap (80%),
+// not on every paid day: a little paid use is the safety net working, not something to act on.
+export const SPEND_ALERT_SHARE = 0.8;
 export function spendAlert(rows, metaRows, now, cfg = EM) {
   const day = isoDay(now);
   if (!rows?.length || metaRows?.[0]?.value === day) return null;
   const usd = rows.reduce((s, r) => s + Number(r.usd ?? 0), 0);
+  if (usd < SPEND_ALERT_SHARE * Number(cfg.daily_cap_usd ?? 0)) return null;
   const kinds = {};
   for (const r of rows) kinds[r.kind ?? "?"] = (kinds[r.kind ?? "?"] ?? 0) + 1;
   const why = [...new Set(rows.map((r) => r.reason).filter(Boolean))].slice(0, 2).join(" | ") || "every free option failed";
   const what = Object.entries(kinds).map(([k, n]) => `${k} ${n}`).join(", ");
   return {
-    text: `Axiom News alert: the paid emergency Gemini key was used today: $${usd.toFixed(4)} so far (${rows.length} ` +
+    text: `Axiom News alert: the paid emergency Gemini key reached its daily limit: $${usd.toFixed(4)} today (${rows.length} ` +
       `${rows.length === 1 ? "call" : "calls"}: ${what}). Caps: $${Number(cfg.daily_cap_usd ?? 0).toFixed(2)} a day, ` +
       `$${Number(cfg.monthly_cap_usd ?? 0).toFixed(2)} a month.\nWhy: ${why}.\n` +
-      "What to do: nothing if it is one bad day (readers were served). If it repeats, check Admin > AI (which free models fail) " +
+      "What to do: nothing if it is one bad day. If it repeats, check Admin > AI (which free models fail) " +
       "and that the main Gemini key is on the free tier. This is the only such alert today.",
     writes: [{ sql: "INSERT INTO meta (key, value) VALUES ('emergency_alert_day', ?1) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                params: [day] }],

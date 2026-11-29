@@ -1,5 +1,5 @@
 // Step 15: imports the readers of the old bot, so they keep getting news without the welcome flow.
-// Input: a JSON file, a list of {id, first_name?, lang?} (Telegram user id; lang en|ru|hy|fr, else
+// Input: a JSON file, a list of {id, first_name?, lang?} (Telegram user id; lang en|ru, else
 // English). Each new id gets the defaults (all main topics on, 09:00/14:00/20:00, Asia/Yerevan),
 // imported = 1 and onboarded_at = now: no welcome, no setup, no reminder; they get the owner's
 // announcement instead. An id that is already a user is left exactly as it is. Nothing is sent.

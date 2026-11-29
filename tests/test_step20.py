@@ -8,7 +8,7 @@
   call's worst case, its cost logged in ai_spend with the reason
 - the degraded order: followed topics first, then the source tier
 - translations: never Groq, the meaning check (reading back, terms), the redo, Latin words in
-  Armenian, the source title and the terms in the prompt
+  Russian, the source title and the terms in the prompt
 
     venv/Scripts/python -m unittest tests.test_step20 -v
 """
@@ -251,6 +251,17 @@ class Caps(unittest.TestCase):
         self.assertIn("expired", self.guard(at=1826928000).why_not(0.0))     # 2027-11-23
         self.assertIn("could not be read", chain.SpendGuard(EM, readable=False).why_not(0.0))
 
+    def test_step21_the_editor_cap_leaves_the_rest_of_the_day_for_translations(self):
+        self.assertEqual(EM["editor_cap_usd"], 0.05)
+        self.assertIsNone(self.guard(day=0.02).why_not(0.02, EM["editor_cap_usd"]))
+        self.assertIn("editor cap $0.05", self.guard(day=0.04).why_not(0.02, EM["editor_cap_usd"]))
+        self.assertIsNone(self.guard(day=0.04).why_not(0.02))          # a translation may still spend
+        p = chain.EmergencyProvider("k", "gemini-3.1-flash-lite", self.guard(day=0.049), day_cap=EM["editor_cap_usd"],
+                                    session=FakeSession([]))
+        with self.assertRaises(ai.AIError) as e:
+            p.generate("prompt", None)
+        self.assertEqual(e.exception.kind, "cap")
+
     def test_emergency_provider_refuses_on_the_worst_case_and_counts_the_real_cost(self):
         spend = self.guard()
         p = chain.EmergencyProvider("k", "gemini-3.1-flash-lite", spend, session=FakeSession([FakeResponse(200, OK_BODY)]))
@@ -298,16 +309,13 @@ class ChainInTheJob(unittest.TestCase):
         self.assertEqual((run["status"], run["provider"], paid.prompts), ("ok", "groq", []))
         self.assertEqual(self.db.query("SELECT * FROM ai_spend"), [])
 
-    def test_paid_key_only_after_every_free_option_failed_and_the_spend_is_logged_with_why(self):
+    def test_step21_pass1_never_uses_the_paid_key_even_with_every_free_option_down(self):
+        """Step 21: in the audit pass 1 spent the whole $0.10 by 01:09 UTC every day; now its items wait."""
         paid = FakePaid([self.answer], usd=0.012)
         job_with(self.db, [plan(FakeProvider("gemini", [DOWN])), plan(FakeProvider("groq", [GROQ_DOWN])),
                            plan(paid, paid=True, label="emergency")], self.clock).run()
-        run = self.db.query("SELECT status, provider FROM job_runs")[0]
-        self.assertEqual((run["status"], run["provider"]), ("ok", "emergency"))
-        spend = self.db.query("SELECT source, model, kind, usd, reason FROM ai_spend")
-        self.assertEqual(len(spend), 1)
-        self.assertEqual((spend[0]["source"], spend[0]["kind"], spend[0]["usd"]), ("job", "batch", 0.012))
-        self.assertIn("HTTP 503", spend[0]["reason"])
+        self.assertEqual((paid.prompts, self.db.query("SELECT * FROM ai_spend")), ([], []))
+        self.assertGreater(self.db.query("SELECT count(*) AS n FROM items WHERE status = 'pending'")[0]["n"], 0)
 
     def test_items_a_free_provider_had_no_calls_left_for_wait_and_never_go_to_the_paid_key(self):
         now = self.clock()
@@ -319,18 +327,6 @@ class ChainInTheJob(unittest.TestCase):
         self.assertEqual(paid.prompts, [])
         pending = self.db.query("SELECT count(*) AS n FROM items WHERE status = 'pending'")[0]["n"]
         self.assertGreater(pending, 0)
-
-    def test_the_cap_stops_paid_use_and_the_rest_waits(self):
-        now = self.clock()
-        FEEDS.entries = [entry("alpha", f"IRAN: item {i} " + "word " * 120, 10 + i, now, i) for i in range(12)]
-        paid = FakePaid([self.answer, self.answer, self.answer], usd=0.06, budget=0.10)
-        job_with(self.db, [plan(FakeProvider("gemini", [DOWN])), plan(FakeProvider("groq", [GROQ_DOWN])),
-                           plan(paid, paid=True, budget=1500, existing=0, max_chunks=5)], self.clock).run()
-        self.assertEqual(len(paid.prompts), 1)                 # the second call would pass $0.10
-        self.assertAlmostEqual(sum(r["usd"] for r in self.db.query("SELECT usd FROM ai_spend")), 0.06)
-        errors = " ".join(r["message"] for r in self.db.query("SELECT message FROM errors"))
-        self.assertIn("emergency key not used: daily cap", errors)
-        self.assertGreater(self.db.query("SELECT count(*) AS n FROM items WHERE status = 'pending'")[0]["n"], 0)
 
 
 class DegradedOrder(unittest.TestCase):
@@ -355,6 +351,8 @@ class BuiltChain(unittest.TestCase):
         s = Settings()
         self.assertEqual([p.label for p in plans], ["gemini"] + ["gemini-fallback"] * 3 + ["groq", "emergency"])
         self.assertEqual(plans[-1].budget_tokens, s.emergency_chunk_tokens)
+        self.assertEqual(plans[-1].provider.day_cap, EM["editor_cap_usd"])          # Step 21: editor and keywords only
+        self.assertTrue(all(p.provider.day_cap is None for p in plans.translate[2:]))   # translations: the full day
         self.assertLess(s.emergency_chunk_tokens, s.gemini_max_input_tokens)
         self.assertEqual((plans[4].budget_tokens, plans[4].existing_max), (s.groq_chunk_tokens, s.groq_existing_max))
         self.assertLessEqual(s.groq_chunk_tokens + s.groq_reply_tokens, 8000)
@@ -400,17 +398,16 @@ class Force(unittest.TestCase):
 
 # ---------------------------------------------------------------- translation quality
 
-HY_EN = "Ukrainian intelligence says Russian special services posted 20 million espionage job ads on Discord"
-HY_BAD = "Ուկրաինական խաբեությունը ասում է, որ ռուսական հատուկ ծառայությունները Discord-ում տեղադրել են 20 միլիոն գուշակության աշխատանքի հայտարարություններ"
-HY_GOOD = "Ուկրաինական հետախուզությունը հայտնում է, որ ռուսական հատուկ ծառայությունները Discord-ում տեղադրել են լրտեսության 20 միլիոն աշխատանքի հայտարարություն"
-HY_LANGS = {**LANGS, "enabled": ["en", "ru", "fr", "hy"]}
+RU_EN = "Ukrainian intelligence says Russian special services posted 20 million espionage job ads on Discord"
+RU_BAD = "Украинский обман сообщает, что российские спецслужбы разместили в Discord 20 миллионов объявлений о гадании"
+RU_GOOD = "Украинская разведка сообщает, что российские спецслужбы разместили в Discord 20 миллионов объявлений о шпионской работе"
 
 
-def hy_translator(db, providers, terms=None):
+def ru_translator(db, providers, terms=None):
     s = Settings()
     plans = [ProviderPlan(p, 25000, 0, 4, label=p.name) for p in providers]
     calls = []
-    tr = translate.Translator(db, plans, settings=s, languages=HY_LANGS, glossary=[],
+    tr = translate.Translator(db, plans, settings=s, languages=LANGS, glossary=[],
                               on_call=lambda p, ok, n, res, err, kind: calls.append((p.name, ok, kind)),
                               log=lambda _m: None, terms=translate.load_terms() if terms is None else terms)
     return tr, calls
@@ -423,14 +420,14 @@ def check_answer(back_by_text, same=True, problem=""):
         out = []
         for it in items:
             back = next((v for k, v in back_by_text.items() if k in it["translation"]), it["english"])
-            bad = "խաբեություն" in it["translation"]
+            bad = "обман" in it["translation"]
             out.append({"id": it["id"], "back": back, "same_meaning": (not bad) and same,
                         "problem": "intelligence read as deception; espionage job ads as fortune-telling ads" if bad else problem})
         return {"items": out}
     return respond
 
 
-def hy_reply(headline):
+def ru_reply(headline):
     def respond(prompt):
         return {"items": [{"id": s["id"], "headline": headline, "description": ""} for s in stories_in(prompt)]}
     return respond
@@ -439,71 +436,71 @@ def hy_reply(headline):
 class MeaningCheck(unittest.TestCase):
     def setUp(self):
         self.db = new_db()
-        add_user(self.db, 1, "hy")
-        self.sid = add_story(self.db, HY_EN, description="")
+        add_user(self.db, 1, "ru")
+        self.sid = add_story(self.db, RU_EN, description="")
 
-    def test_the_bad_armenian_example_is_rejected_then_redone_with_the_problem(self):
-        back = {HY_BAD: "Ukrainian deception says Russian special services posted 20 million fortune-telling job ads on Discord",
-                HY_GOOD: HY_EN}
-        g = FakeProvider("gemini", [hy_reply(HY_BAD), check_answer(back), hy_reply(HY_GOOD), check_answer(back)])
-        tr, calls = hy_translator(self.db, [g])
+    def test_the_bad_example_is_rejected_then_redone_with_the_problem(self):
+        back = {RU_BAD: "Ukrainian deception says Russian special services posted 20 million fortune-telling job ads on Discord",
+                RU_GOOD: RU_EN}
+        g = FakeProvider("gemini", [ru_reply(RU_BAD), check_answer(back), ru_reply(RU_GOOD), check_answer(back)])
+        tr, calls = ru_translator(self.db, [g])
         res = tr.run(T0)
-        r = rows(self.db, "hy")[self.sid]
-        self.assertEqual((r["ok"], r["headline"]), (1, HY_GOOD))
-        lr = res.langs["hy"]
+        r = rows(self.db, "ru")[self.sid]
+        self.assertEqual((r["ok"], r["headline"]), (1, RU_GOOD))
+        lr = res.langs["ru"]
         self.assertEqual((lr.check_calls, lr.drifted, lr.redone, lr.calls), (2, 1, 1, 4))
         self.assertIn("deception", json.dumps(stories_in(g.prompts[2]), ensure_ascii=False))   # the redo saw the problem
-        self.assertEqual([c[2] for c in calls], ["translate_hy", "backcheck_hy", "translate_hy", "backcheck_hy"])
+        self.assertEqual([c[2] for c in calls], ["translate_ru", "backcheck_ru", "translate_ru", "backcheck_ru"])
 
     def test_still_drifted_after_the_redo_is_rejected_with_the_reason(self):
-        back = {HY_BAD: "Ukrainian deception says special services posted 20 million fortune-telling job ads on Discord"}
-        g = FakeProvider("gemini", [hy_reply(HY_BAD), check_answer(back), hy_reply(HY_BAD), check_answer(back)])
-        tr, _ = hy_translator(self.db, [g])
+        back = {RU_BAD: "Ukrainian deception says special services posted 20 million fortune-telling job ads on Discord"}
+        g = FakeProvider("gemini", [ru_reply(RU_BAD), check_answer(back), ru_reply(RU_BAD), check_answer(back)])
+        tr, _ = ru_translator(self.db, [g])
         tr.run(T0)
-        r = rows(self.db, "hy")[self.sid]
+        r = rows(self.db, "ru")[self.sid]
         self.assertEqual(r["ok"], 0)
         self.assertIn("deception", r["note"])
 
     def test_the_term_rule_catches_a_lost_word_even_when_the_model_says_same(self):
-        probs = translate.meaning_problems(HY_EN, "Ukrainian deception says Russian special services posted job ads",
+        probs = translate.meaning_problems(RU_EN, "Ukrainian deception says Russian special services posted job ads",
                                            True, "", translate.load_terms())
         self.assertTrue(any("'intelligence'" in p for p in probs))
         self.assertTrue(any("'espionage'" in p for p in probs))
-        self.assertEqual(translate.meaning_problems(HY_EN, HY_EN, True, "", translate.load_terms()), [])
+        self.assertEqual(translate.meaning_problems(RU_EN, RU_EN, True, "", translate.load_terms()), [])
 
     def test_no_provider_for_the_meaning_check_means_the_story_waits(self):
-        g = FakeProvider("gemini", [hy_reply(HY_GOOD), DOWN])
-        tr, _ = hy_translator(self.db, [g])
+        g = FakeProvider("gemini", [ru_reply(RU_GOOD), DOWN])
+        tr, _ = ru_translator(self.db, [g])
         res = tr.run(T0)
-        self.assertEqual((rows(self.db, "hy"), res.langs["hy"].unanswered), ({}, 1))
+        self.assertEqual((rows(self.db, "ru"), res.langs["ru"].unanswered), ({}, 1))
 
     def test_terms_and_the_source_title_are_in_the_prompt(self):
         self.db.query("INSERT INTO items (id, url_hash, source_key, source_name, tier, url, title, fetched_at, status, story_id) "
                       "VALUES (1, 'h', 'up', 'Ukrainska Pravda', 2, 'https://a.test/x', 'Розвідка: спецслужби РФ розмістили оголошення', ?, 'done', ?)",
                       [int(T0), self.sid])
-        g = FakeProvider("gemini", [hy_reply(HY_GOOD), check_answer({})])
-        tr, _ = hy_translator(self.db, [g])
+        g = FakeProvider("gemini", [ru_reply(RU_GOOD), check_answer({})])
+        tr, _ = ru_translator(self.db, [g])
         tr.run(T0)
         prompt = g.prompts[0]
         self.assertIn("intelligence (spy agencies", prompt)
-        self.assertIn(": հետախուզություն", prompt)
+        self.assertIn(": разведка", prompt)
         self.assertEqual(stories_in(prompt)[0]["source_title"], "Розвідка: спецслужби РФ розмістили оголошення")
 
     def test_groq_never_translates_or_checks(self):
-        groq = FakeProvider("groq", [hy_reply(HY_GOOD), check_answer({})])
-        tr, _ = hy_translator(self.db, [FakeProvider("gemini", [DOWN]), groq])
+        groq = FakeProvider("groq", [ru_reply(RU_GOOD), check_answer({})])
+        tr, _ = ru_translator(self.db, [FakeProvider("gemini", [DOWN]), groq])
         tr.run(T0)
-        self.assertEqual((groq.prompts, rows(self.db, "hy")), ([], {}))
+        self.assertEqual((groq.prompts, rows(self.db, "ru")), ([], {}))
 
 
 class LatinWords(unittest.TestCase):
-    def test_a_polish_word_inside_armenian_is_rejected_but_names_from_the_english_pass(self):
+    def test_a_polish_word_inside_russian_is_rejected_but_names_from_the_english_pass(self):
         en = {"headline": "Poland says Russian missiles entered airspace", "description": "Prosecutors confirmed it on Discord."}
         _, _, probs = translate.check_translation(
-            "hy", en, "Լեհաստանը հայտնել է, że ռուսական հրթիռները մուտք են գործել", "Դատախազները հաստատել են Discord-ում։", [])
+            "ru", en, "Польша заявила, że российские ракеты вошли в её воздушное пространство", "Прокуроры подтвердили это в Discord.", [])
         self.assertTrue(any("że" in p for p in probs))
         _, _, ok = translate.check_translation(
-            "hy", en, "Լեհաստանը հայտնել է, որ ռուսական հրթիռները մուտք են գործել", "Դատախազները հաստատել են Discord-ում։", [])
+            "ru", en, "Польша заявила, что российские ракеты вошли в её воздушное пространство", "Прокуроры подтвердили это в Discord.", [])
         self.assertEqual(ok, [])
 
 

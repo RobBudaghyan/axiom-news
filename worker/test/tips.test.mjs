@@ -256,13 +256,13 @@ describe("/paysupport, /terms, commands and texts", () => {
     }
   });
 
-  test("every new text exists in every language (en, ru, hy, fr), with no em dash, and Russian never says дайджест", () => {
+  test("every new text exists in every language (en, ru), with no em dash, and Russian never says дайджест", () => {
     const keys = ["bot.support", "bot.support_amount", "bot.tip_title", "bot.tip_description", "bot.tip_label",
       "bot.tip_thanks", "bot.tip_refunded", "bot.tip_bad", "bot.paysupport", "bot.paysupport_sent", "bot.terms",
       "commands.support", "commands.paysupport", "commands.terms", "errors.tip_amount", "app.sec_support",
       "app.tip_amount", "app.tip_thanks", "app.tip_failed", "app.tip_unavailable"];
     const missing = [];
-    for (const lang of ["en", "ru", "hy", "fr"]) {
+    for (const lang of ["en", "ru"]) {
       for (const k of keys) {
         const v = own(lang, k);
         if (typeof v !== "string" || !v.trim()) missing.push(`${lang} ${k}`);
@@ -271,7 +271,7 @@ describe("/paysupport, /terms, commands and texts", () => {
     }
     assert.deepEqual(missing, []);
     for (const k of keys) assert.doesNotMatch(own("ru", k), /дайджест/i);
-    for (const lang of ["en", "ru", "hy", "fr"]) {
+    for (const lang of ["en", "ru"]) {
       const f = invoiceFields(lang, 50);
       assert.ok(f.title.length <= 32 && f.description.length <= 255 && f.title === own(lang, "bot.tip_title"), lang);
     }
