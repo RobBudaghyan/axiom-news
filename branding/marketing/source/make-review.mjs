@@ -1,5 +1,5 @@
 // Writes branding/marketing/review.html: every asset of the kit on one page (videos play, file sizes
-// shown), the Story videos as a grid (rows = lengths, columns = looks) with a language switch (Step 19: English, Russian, French, Armenian).
+// shown), the Story videos as a grid (rows = lengths, columns = looks) with a language switch (Step 21: English and Russian).
 //   node branding/marketing/source/make-review.mjs        (run again after re-rendering)
 import { existsSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -22,7 +22,7 @@ const cell = (rel, kind, label) => {
 };
 
 let story = "";
-const LANGS = ["en", "ru", "fr", "hy"];
+const LANGS = ["en", "ru"];
 for (const lang of LANGS) {
   story += `<div class="lang-${lang}"><div class="sgrid"><div></div>${LOOKS.map((l) => `<div class="colh">${l}</div>`).join("")}`;
   for (const len of LENGTHS) {
@@ -58,8 +58,7 @@ const html = `<!doctype html>
   .switch { display: inline-flex; background: var(--card); border-radius: 12px; padding: 4px; gap: 4px; }
   .switch button { border: 0; font: inherit; font-weight: 600; padding: 8px 16px; border-radius: 9px; background: none; color: var(--text); cursor: pointer; }
   .switch button.on { background: var(--red); color: #fff; }
-  body.en [class^=lang-]:not(.lang-en), body.ru [class^=lang-]:not(.lang-ru), body.fr [class^=lang-]:not(.lang-fr),
-  body.hy [class^=lang-]:not(.lang-hy) { display: none; }
+  body.en [class^=lang-]:not(.lang-en), body.ru [class^=lang-]:not(.lang-ru) { display: none; }
   .sgrid { display: grid; grid-template-columns: 56px repeat(3, minmax(0, 1fr)); gap: 14px; align-items: start; max-width: 720px; }
   .colh { font-weight: 600; text-transform: capitalize; text-align: center; color: var(--text-2); }
   .rowh { font-weight: 600; padding-top: 40%; color: var(--text-2); }
@@ -76,7 +75,7 @@ const html = `<!doctype html>
 <body class="en">
 <main>
 <header><h1>Axiom News marketing kit</h1>
-<div class="switch"><button data-l="en" class="on">English</button><button data-l="ru">Русский</button><button data-l="fr">Français</button><button data-l="hy">Հայերեն</button></div></header>
+<div class="switch"><button data-l="en" class="on">English</button><button data-l="ru">Русский</button></div></header>
 <p class="note">Everything here is rendered from code in <code>source/</code>. Videos play while on screen; click any item to open the file itself. Details and captions: README.md.</p>
 
 <h2>Instagram Story videos</h2>

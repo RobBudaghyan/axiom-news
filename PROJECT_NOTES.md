@@ -30,8 +30,9 @@ bot @axiom_news_bot at the end.
   Wars & Conflicts), Economy & Markets (Экономика и рынки), Technology & AI (Технологии и ИИ, 💻, Step
   19), Armenia, Iran War (Война в Иране), Ukraine War (Война на Украине). All six on for a new user.
   Russia was removed as a main topic in Step 19 (owner); its stories went to their best remaining topic.
-- **Reader languages (Step 9, Step 19):** English (default), Russian, French and Armenian, all on since
-  Step 19 (owner), in that order everywhere, a 2x2 grid in Settings and setup (`config/languages.json`). Everything a reader sees is in their
+- **Reader languages (Step 9, Step 21):** English (default) and Russian, in that order, one row of two buttons
+  in Settings and setup (`config/languages.json`). French and Armenian were on in Steps 19 and 20 and removed in
+  Step 21 (owner): one reader, half the translation work, the weakest translations. Everything a reader sees is in their
   language: digest text, greeting, headings, quiet note, bot replies, menu button, commands, the
   Mini App (Admin stays English). A new user starts in Telegram's language if supported, else
   English; then only the Mini App picker changes it. The hourly job translates, after the
@@ -57,10 +58,14 @@ bot @axiom_news_bot at the end.
   backoff inside the run's retry time), then Groq's three models in rotation, then the paid emergency key
   (`GEMINI_EMERGENCY_API_KEY`, $10 of credits) ONLY when every free option failed for that call, under hard
   caps in code ($0.10 a UTC day, $1 a month, checked against each call's worst case; spend in `ai_spend`).
-  When degraded, items of followed topics and better sources go first; the rest waits. Translations use only
+  When degraded, items of followed topics and better sources go first; the rest waits. Step 21: the paid key
+  never serves pass 1 and serves the editor only up to $0.05 a day (translations keep the rest); pass 1 takes at
+  most 2 Groq calls a run (each Groq model has 200k tokens a day) so the editor keeps room; items not processed
+  within 3 h expire (was 24 h). Translations use only
   the strong models (free Gemini 4 Hydrogen, then 3.8 Flash; then the emergency key), never Groq, and each one
   is read back into English and compared (the meaning check). About 82 calls/day for pass 1 and the editor,
-  plus about 40 a day per reader language other than English (translation and meaning check).
+  plus about 40 a day for Russian (translation and meaning check). The job writes the main key's state to
+  `meta.main_key` each run; the Worker alerts once a day when it is refused (Step 21).
 - **Hosting:** GitHub Actions hourly job, plus Cloudflare Worker + D1 (webhook, Mini App API,
   static Mini App, digest cron).
 - **Two copies (Step 16, owner): production and staging.** Production: Worker `axiom-news`, D1
@@ -82,7 +87,7 @@ bot @axiom_news_bot at the end.
 - **Custom topics (Step 13, "My topics"):** a reader adds up to 3 topics of their own in the Mini
   App. Shared: two readers with "Colombia" (or "Colombian news") follow one topic. The Worker checks
   each new name ONCE with AI (sensible news topic; not nonsense, offensive or a private person;
-  normalised name in four languages, emoji, 2-5 Google News searches, a boost cap 0-2); 5 checks a
+  normalised name in English and Russian (four languages before Step 21), emoji, 2-5 Google News searches, a boost cap 0-2); 5 checks a
   reader a day (owner unlimited); only a name for a WHOLE main topic is refused (Step 19: its labels
   and `main_aliases` with no AI call, e.g. Economy, Markets, Tech, Armenian news; anything narrower,
   e.g. Stocks, Finance, Crypto, Oil, AI startups, AI, is a normal custom topic); blocked names cannot come back. The
@@ -282,6 +287,9 @@ bot @axiom_news_bot at the end.
 | 2026-11-23 | AI chain (Step 20, owner): free Gemini models one by one (3.5 and 3.1 Flash-Lite, 3 Flash preview, 3.8 Flash), a 503 retried after 5, 15, 30 s while the run's 150 s of retry time lasts (then that model is tried once per call for the rest of the run), then Groq gpt-oss-120b, qwen3.8-27b and gpt-oss-20b in rotation, then the emergency key | on 2026-11-23 Gemini's free tier answered 503 for about 5 hours; runs took 9 to 11 min on one Groq model and 667 items piled up. Each Groq model has its own 8k tokens a minute |
 | 2026-11-23 | The emergency key (separate project, $10 Prepay, expires 2027-11-23) only for work every free option FAILED on (not for work a free provider had no time or calls left for); caps $0.10 a day and $1 a month in code, checked before a call against its worst case (the prompt plus the whole 12k answer limit at the price), fail closed if the ledger cannot be read; one alert a day when it spent; model 3.1 Flash-Lite (pass 1, editor, topic checks), 3 Flash preview then 3.8 Flash (translations) (owner) | Google's own $2 cap can lag about 10 minutes; 3.1 Flash-Lite is the cheapest model that passes our checks ($0.25 / $1.50 per million tokens); 3.5 Flash-Lite wrote the Polish "że" inside 13 of 53 Armenian translations in 48 h |
 | 2026-11-23 | A 402 "prepayment credits are depleted" stops every model on that key for the run (Step 20) | the main key answered 402 on every model; without this each call would try four models first |
+| 2026-11-29 | French and Armenian removed; the owner (the only Armenian reader) moved to English (owner, Step 21) | audit: one reader, every translation made twice, the Armenian was the weakest; 19 of about 38 non-English digests went out in English |
+| 2026-11-29 | Paid key never for pass 1; the editor under `editor_cap_usd` $0.05; pass 1 at most 2 Groq calls a run; pending items expire after 3 h (Step 21) | audit: with the main key on 402, pass 1 used every Groq token (200k a day a model) and the paid $0.10 by 01:09 UTC, so the editor failed 22 of 24 runs (40 to 85 stories scored a day, was 600 to 880) and sent stories were 13 to 18 h old |
+| 2026-11-29 | Alert "main Gemini key refused" (meta.main_key); paid-spend alert only at 80% of the cap; Admin "Last 7 days" health lines; `daily_stats.digests_late` (Step 21) | the 402 went on for 6 days with no alert of its own; the owner wants alerts only when he must act |
 | 2026-11-23 | Translations: only the strong models, never Groq; the source's original title as context; 21 news terms with two meanings in four languages (`config/glossary.yaml` `terms`); a meaning check (a second call reads the translation back into English and compares; a term with `back` stems must survive); a drifted story is redone at once with the problem as its note; a Latin word in Armenian or Russian must be in the English (owner, Step 20) | the owner found "Ukrainian deception ... fortune-telling job ads" for "Ukrainian intelligence ... espionage job ads" |
 
 ## Current status
@@ -403,12 +411,16 @@ bot @axiom_news_bot at the end.
   order and caps. Python 221 tests, Worker 373, click-through 248, 37 of 37 rules broken on purpose caught. Details in
   `reports/step-20-ai-resilience.md`.
 
+- **Step 21 (2026-11-29): stabilize, on staging, waiting for "ship it".** Audit of 7 days
+  (`reports/step-21-audit.md`): the main Gemini key on 402 since 2026-11-23 was the root of the late news and the
+  English digests. French and Armenian removed; paid key and Groq budgeted so the editor keeps working; 3 h
+  expiry; main key alert; daily health lines in Admin. Python 223 tests, Worker 373, click-through 188. Details in
+  `reports/step-21-stabilize.md`.
+
 ## Next step
-**The owner: make the main Gemini key free again** (it answers 402 "prepayment credits are depleted": AI Studio >
-Projects > remove billing, or a new project with no billing). Until then pass 1 and the editor run on Groq and
-translations on the emergency key under its $0.10 a day cap, so Armenian and Russian readers may get some stories
-later than usual (held until translated). Then: finish the Armenian re-translation of the last 48 h with
-`scripts/step20_retranslate.py --skip-done` (part done on 2026-11-24, the rest waits for the free key or the cap).
+**The owner: a new free Gemini key** (still 402 on 2026-11-29; steps in `OWNER_GUIDE.md`, "Main Gemini key"),
+and "ship it" for Step 21 (order at ship: `node scripts/migrate-step21.mjs` BEFORE `deploy:prod`, then
+`setup-bot.mjs`, then merge to main). Re-render the branding listed in `reports/step-21-stabilize.md`.
 Live (Step 19 shipped; the owner checks the new-user flow on his phone and redoes the BotFather previews). Watch the first days: new readers' welcome, setup and sample digest; Admin "Free limit used" (D1
 writes projected about 31% a day); Worker CPU per tick (2 ms after the launch); the editor (45 stories a
 call). Open: staging in its own free Cloudflare account (guide in `reports/step-17c-database-writes.md`),
