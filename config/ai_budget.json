@@ -5,10 +5,10 @@
   "check_ratio": 0.8,
   "recent_429_minutes": 60,
   "chain": {
-    "_comment": "Step 20. Pass 1, the editor and keywords: each free Gemini model on its own (its own quota and its own 503s), then Groq's models in rotation (each its own per-minute limit), then the emergency key. Translations: only the strong models, never Groq. A free Gemini 503 is retried after these waits while the run's retry time lasts.",
+    "_comment": "Step 20. Pass 1, the editor and keywords: each free Gemini model on its own (its own quota and its own 503s), then Groq's models in rotation (each its own per-minute limit), then the emergency key. Translations (Step 23): Gemini 4 Hydrogen first (the strongest, but its free tier allows only 20 requests a day per model, reset at midnight Pacific), then the free Flash-Lite models (3.1 first: 3.5 carries pass 1 and the editor), then the emergency key; never Groq. 3.8 Flash left the translation chain: its free 20 a day were almost never usable. The meaning check and the code checks run on every answer. A free Gemini 503 is retried after these waits while the run's retry time lasts.",
     "gemini_free": ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3-flash-preview", "gemini-3.8-flash"],
     "groq": ["openai/gpt-oss-120b", "qwen/qwen3.8-27b", "openai/gpt-oss-20b"],
-    "translate_free": ["gemini-4-hydrogen", "gemini-3.8-flash"],
+    "translate_free": ["gemini-4-hydrogen", "gemini-3.1-flash-lite", "gemini-3.5-flash-lite"],
     "retry_503_s": [5, 15, 30],
     "retry_budget_s": 150,
     "worker_gemini_free": ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"],

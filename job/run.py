@@ -926,8 +926,8 @@ def build_from_env(env: dict[str, str], settings: Settings, budget_cfg: dict | N
                    now: int | None = None) -> tuple[D1, "PlanList"]:
     """Step 20: the chain from config/ai_budget.json. Pass 1, editor, keywords: each free Gemini model,
     Groq's models in rotation, then the emergency key (only if every free option failed for a call,
-    under hard caps; Step 21: never for pass 1, and the editor only under `editor_cap_usd`). Translations: the strong free models, then the emergency key's translation
-    models; never Groq."""
+    under hard caps; Step 21: never for pass 1, and the editor only under `editor_cap_usd`). Translations: the free models of `translate_free` (Step 23: Gemini 4 Hydrogen, then
+    3.1 and 3.5 Flash-Lite), then the emergency key's translation models; never Groq."""
     missing = [k for k in ("GEMINI_API_KEY", "GROQ_API_KEY", "CLOUDFLARE_ACCOUNT_ID", "D1_DATABASE_ID",
                            "CLOUDFLARE_D1_TOKEN") if not env.get(k)]
     if missing:

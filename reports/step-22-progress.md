@@ -32,7 +32,8 @@ Branch `step-22`. **Shipped 2026-11-29 16:36 UTC** after the owner's "ship it".
   HTTP 429 "exceeded your current quota" on both free models. Otherwise the free models answered 429,
   503 or timed out. The paid key is at its daily cap ($0.0877 of $0.10 spent today), so it is skipped,
   as designed. 26 stories wait. The last Russian translation was made in run 381 (14:07 UTC).
-  The paid cap resets at midnight Pacific time (08:00 UTC).
+  The paid cap resets at 00:00 UTC (corrected in Step 23: this line said midnight Pacific; that is when
+  Google's free quota resets, see `reports/step-23-audit.md`).
   Nothing else is wrong: both runs ok, no errors from the Step 22 changes.
 
 ## Next

@@ -352,11 +352,12 @@ class BuiltChain(unittest.TestCase):
         s = Settings()
         self.assertEqual([p.label for p in plans], ["gemini"] + ["gemini-fallback"] * 3 + ["groq", "emergency"])
         self.assertEqual(plans[-1].provider.day_cap, EM["editor_cap_usd"])          # Step 21: editor and keywords only
-        self.assertTrue(all(p.provider.day_cap is None for p in plans.translate[2:]))   # translations: the full day
+        free = len(BUDGET["chain"]["translate_free"])   # Step 23: three free models
+        self.assertTrue(all(p.provider.day_cap is None for p in plans.translate[free:]))   # translations: the full day
         self.assertEqual((plans[4].budget_tokens, plans[4].existing_max), (s.groq_chunk_tokens, s.groq_existing_max))
         self.assertLessEqual(s.editor_paid_new + s.editor_paid_compare, 25)   # fits the 12k answer limit
-        self.assertEqual([p.provider.name for p in plans.translate], ["gemini", "gemini", "gemini_paid", "gemini_paid"])
-        self.assertTrue(all(p.paid for p in plans.translate[2:]))
+        self.assertEqual([p.provider.name for p in plans.translate], ["gemini"] * free + ["gemini_paid", "gemini_paid"])
+        self.assertTrue(all(p.paid for p in plans.translate[free:]))
 
     def test_the_editor_asks_the_paid_key_for_a_smaller_batch(self):
         from job import editor

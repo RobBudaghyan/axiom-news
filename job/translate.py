@@ -10,8 +10,8 @@ translated here, ahead of time, and stored in `story_translations`:
   followed; tests/fixtures/eligible_cases.json keeps the two in step);
 - batching: one batch per provider per language per run (up to translate_batch stories; a whole
   answer gone wrong is asked once more, then the meaning check and a redo of drifted stories).
-  Step 20: only the strong chain (`plans.translate`: the strongest free Gemini models, then the
-  emergency key within its caps); the Translator leaves out small (Groq) plans, the one place that
+  Step 20: only the translation chain (`plans.translate`: the free Gemini models of `translate_free`,
+  since Step 23 Gemini 4 Hydrogen then 3.1 and 3.5 Flash-Lite, then the emergency key within its caps); the Translator leaves out small (Groq) plans, the one place that
   rule lives. No provider = the stories wait (the Step 10 hold);
 - Step 20 meaning check: a second call reads every translation that passed the code checks back
   into English and compares it with the original (a word in a wrong sense, an invented or missing
