@@ -61,9 +61,9 @@ bot @axiom_news_bot at the end.
   When degraded, items of followed topics and better sources go first; the rest waits. Step 21: the paid key
   never serves pass 1 and serves the editor only up to $0.05 a day (translations keep the rest); pass 1 takes at
   most 2 Groq calls a run (each Groq model has 200k tokens a day) so the editor keeps room; items not processed
-  within 3 h expire (was 24 h). Translations use only
-  the strong models (free Gemini 4 Hydrogen, then 3.8 Flash; then the emergency key), never Groq, and each one
-  is read back into English and compared (the meaning check). About 82 calls/day for pass 1 and the editor,
+  within 3 h expire (was 24 h). Translations (Step 23): free Gemini 4 Hydrogen
+  (only 20 requests a day on the free tier), then free 3.1 and 3.5 Flash-Lite, then the emergency key, never Groq;
+  each one is read back into English and compared (the meaning check) and checked in code. About 82 calls/day for pass 1 and the editor,
   plus about 40 a day for Russian (translation and meaning check). The job writes the main key's state to
   `meta.main_key` each run; the Worker alerts once a day when it is refused (Step 21).
 - **Hosting:** GitHub Actions hourly job, plus Cloudflare Worker + D1 (webhook, Mini App API,
@@ -290,6 +290,7 @@ bot @axiom_news_bot at the end.
 | 2026-11-29 | French and Armenian removed; the owner (the only Armenian reader) moved to English (owner, Step 21) | audit: one reader, every translation made twice, the Armenian was the weakest; 19 of about 38 non-English digests went out in English |
 | 2026-11-29 | Paid key never for pass 1; the editor under `editor_cap_usd` $0.05; pass 1 at most 2 Groq calls a run; pending items expire after 3 h (Step 21) | audit: with the main key on 402, pass 1 used every Groq token (200k a day a model) and the paid $0.10 by 01:09 UTC, so the editor failed 22 of 24 runs (40 to 85 stories scored a day, was 600 to 880) and sent stories were 13 to 18 h old |
 | 2026-11-29 | Alert "main Gemini key refused" (meta.main_key); paid-spend alert only at 80% of the cap; Admin "Last 7 days" health lines; `daily_stats.digests_late` (Step 21) | the 402 went on for 6 days with no alert of its own; the owner wants alerts only when he must act |
+| 2026-12-03 | Translations: Gemini 4 Hydrogen, then free 3.1 and 3.5 Flash-Lite, then the paid key; 3.8 Flash out of the translation chain; meaning check and code checks unchanged (owner, Step 23) | audit: the free tier allows 20 requests a day per model for Hydrogen and 3.8 Flash, and the paid key stops at about $0.066 a day (each call reserves a 12k-token answer), so Russian was made in 38 of 96 runs, nothing from about 13:00 to 24:00 UTC, and 4 of 28 Russian digests went out in English |
 | 2026-11-23 | Translations: only the strong models, never Groq; the source's original title as context; 21 news terms with two meanings in four languages (`config/glossary.yaml` `terms`); a meaning check (a second call reads the translation back into English and compares; a term with `back` stems must survive); a drifted story is redone at once with the problem as its note; a Latin word in Armenian or Russian must be in the English (owner, Step 20) | the owner found "Ukrainian deception ... fortune-telling job ads" for "Ukrainian intelligence ... espionage job ads" |
 
 ## Current status
@@ -416,14 +417,18 @@ bot @axiom_news_bot at the end.
   English digests. French and Armenian removed; paid key and Groq budgeted so the editor keeps working; 3 h
   expiry; main key alert; daily health lines in Admin. Python 223 tests, Worker 373, click-through 188. Details in
   `reports/step-21-stabilize.md`.
-- **Step 22 (2026-11-29): review, cleanup and reliability, on staging, waiting for "ship it".** Review in
+- **Step 22 (2026-11-29): review, cleanup and reliability, shipped 2026-11-29 16:36 UTC.** Review in
   `reports/step-22-review.md`; Batch 1 (4,539 fewer lines, one-off and archive scripts deleted, shared helpers,
   about 28k prompt tokens a day less) and Batch 2 (one owner alert not two, announcement retries, Telegram
   timeouts, no double D1 writes, the paid key's editor cap enforced, every Groq request logged). Python 233 tests,
   Worker 368, click-through 188. Details in `reports/step-22-cleanup.md`.
+- **Step 23 (2026-12-03): Russian translations and a health check, on staging, waiting for "ship it".** Audit of
+  96 runs (`reports/step-23-audit.md`): all ok; Russian made in only 38 (free quota 20 a day per strong model, paid
+  key stopped at about $0.066 a day). Translations now fall back to free Flash-Lite. Python 239 tests, Worker 368.
+  Details in `reports/step-23-translations.md`.
 
 ## Next step
-"Ship it" for Step 22 (order in `reports/step-22-cleanup.md`). Later (Batch 3 of the review): a pass-1 check that
+"Ship it" for Step 23 (then watch 3 production runs). Later (Batch 3 of the review): a pass-1 check that
 refuses an article sharing nothing with its story (about 5% of articles were in the wrong story), an editor merge
 guard, the medium-risk editor prompt cuts, the reminder query and blocked readers. Re-render the branding listed
 in `reports/step-21-stabilize.md`.
@@ -442,11 +447,14 @@ the BotFather profile previews (owner).
 - **Gemini 503 overloads** (2026-11-13, 2026-11-23): handled since Step 20 by the chain (retries, other free
   models, three Groq models, then the emergency key under its caps). Groq's first-pass quality is a little
   lower (fewer existing stories shown, so more duplicates for the editor to merge).
-- **The emergency key's $0.10 a day** covers about two first-pass calls or about 25 translated stories with
-  their meaning checks. On a day with no free Gemini model at all, translations stop at the cap and wait.
-- **Free tier of the translation models (Gemini 4 Hydrogen, 3.8 Flash) is not yet checked** (the main key was
-  on Prepay during Step 20). If they turn out not to be free, the chain moves to the next model by itself
-  (a 429 "limit: 0" takes a model out for the run).
+- **The emergency key's $0.10 a day** is in practice about $0.066 (Step 23): before each call the guard reserves
+  the call's worst case (the prompt plus the whole 12,000-token answer, about $0.04), while a real translation
+  call costs about $0.003. The cap resets at 00:00 UTC (`job/chain.py`, `worker/src/spend.js`); Google's free
+  quota resets at midnight Pacific (08:00 UTC). At $0.066 a day the $1 monthly cap would be reached mid month.
+- **Free tier of the translation models (Step 23, measured):** Gemini 4 Hydrogen and 3.8 Flash allow 20 requests
+  a day per model (`GenerateRequestsPerDayPerProjectPerModel-FreeTier=20`). Flash-Lite's real free daily limit is
+  not shown by Google; 3.5 Flash-Lite did 122 calls in a Pacific day with no 429. Flash-Lite Russian is weaker
+  than Hydrogen's; the meaning check and the code checks run on every answer.
 - **AI grouping is the weakest part:** some over-merged stories and near-duplicates. Guarded by
   prompt and code, but it needs watching.
 - **D1 use (Step 17c):** after Steps 17 and 17c a normal day is about 34k writes and 1.0M to 1.2M reads

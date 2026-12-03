@@ -4,7 +4,8 @@
     -> Groq, several models in rotation   (each model has its own per-minute limit)
     -> the paid emergency key             (ONLY when every free option failed for that call, hard caps)
 
-Translations use only the strong models (free, then the emergency key); never Groq. The prices,
+Translations: the free models of `translate_free` (Step 23: Hydrogen, then Flash-Lite), then the
+emergency key; never Groq. The prices,
 caps and model lists are in config/ai_budget.json; worker/src/spend.js has the same caps and prices
 for the Worker's topic check.
 """
